@@ -32,6 +32,17 @@ test('explicit answer for this application takes priority over recorded, library
  const request=app({confirmedAnswers:[{question:'Country',value:'Canada'}],report:{answers:[{question:'Country',value:'United States'}]}});
  assert.deepEqual(prefill(request,entry('Country'),choices(['United States','Canada']),[],{country:'United States'}),{value:'Canada',source:'confirmed'});
 });
+
+test('editable personal and CV fields prefer current designated sources over stale recorded and library answers',()=>{
+ const p={city:'Dallas',state:'Texas',country:'USA',usaRightToWork:false,expectedSalary:{amount:2000,currency:'USD',period:'month'}};
+ for(const [question,old,value,source,offered] of [['City','Old city','Dallas','profile',null],['Expected annual salary USD','99999','USD 24000 per year','profile',null],['Are you authorized to work in the USA?','Yes','No','profile',['Yes','No']],['LinkedIn profile','https://linkedin.com/in/old','https://www.linkedin.com/in/fictional-tester','cv',null]]){
+  const request=app({report:{answers:[{question,value:old,source:'saved_profile'}]}}),control=offered?choices(offered):{isDropdown:false,options:[]};
+  assert.deepEqual(prefill(request,entry(question),control,[memory({question,answer:old})],p),{value,source});
+ }
+ assert.equal(prefill(app(),entry('City'),{isDropdown:false,options:[]},[memory({question:'City',answer:'Old city'})],{}).value,'');
+ const noLink=app({candidate:{resumeText:'Fictional Candidate\nNo professional links.'}});
+ assert.equal(prefill(noLink,entry('LinkedIn profile'),{isDropdown:false,options:[]},[memory({question:'LinkedIn profile',answer:'https://linkedin.com/in/old'})]).value,'');
+});
 test('reusable matching library answers map to exact current choices, preserving false/no answers',()=>{
  assert.deepEqual(prefill(app(),entry('Preferred shift?*'),choices(['DAY','NIGHT']),[memory()]),{value:'NIGHT',source:'library'});
  assert.equal(prefill(app(),entry('Previously employed?'),choices(['Yes','No']),[memory({question:'Previously employed?',answer:'No'})]).value,'No');

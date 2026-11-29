@@ -36,11 +36,16 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
   const journey=application.report?.journey as Record<string,unknown>|undefined;
   const recordedJourney=journey&&journey.version===1;
   const count=(key:string)=>recordedJourney&&Number.isSafeInteger(journey[key])&&(journey[key] as number)>=0?journey[key] as number:null;
+  const manualReport=application.report?.manual_submission as Record<string,unknown>|undefined;
+  const manualCounts=[journey?.human_submit_observed,manualReport?.human_submit_observed].filter((value):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0);
+  const manualCount=manualCounts.length?Math.max(...manualCounts):null;
+  const manualEvidence=manualCount!==null&&manualCount>0?`Your Submit clicks observed: ${manualCount}.`:journey?.manual_submit_observed===true?'Manual submission activity observed; click count unavailable.':manualCount===0?'No manual Submit clicks recorded.':'Manual Submit clicks not recorded.';
   const actionEvidence:string[]=recordedJourney?[
     journey.form_found===true?'Application form located.':'Application form not recorded as located.',
     journey.cv_attached===true?'Chosen CV attached in the form.':'CV attachment not recorded.',
-    count('continue_click_attempts')!==null?`Continue attempts: ${count('continue_click_attempts')}.`:'Continue attempts not recorded.',
-    count('submit_click_attempts')!==null?`Submit attempts: ${count('submit_click_attempts')}.`:'Submit attempts not recorded.',
+    count('continue_click_attempts')!==null?`Agent Continue clicks: ${count('continue_click_attempts')}.`:'Agent Continue clicks not recorded.',
+    count('submit_click_attempts')!==null?`Agent Submit clicks: ${count('submit_click_attempts')}.`:'Agent Submit clicks not recorded.',
+    manualEvidence,
     confirmed?'Employer confirmation recorded.':'Employer confirmation not recorded.',
   ]:application.result?['This older report does not record each browser action. Its status alone does not prove that the form was filled or submitted.']:[];
   const canQueue=['needs_action','needs_attention','failed'].includes(status)&&!!application.cv?.fileId&&

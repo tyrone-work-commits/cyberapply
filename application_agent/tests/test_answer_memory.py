@@ -10,22 +10,24 @@ class AnswerMemoryTests(unittest.TestCase):
  def test_generated_memory_is_not_a_new_fact_and_job_specific_text_does_not_transfer(self):
   q='Have you worked with Kubernetes?';p=self.payload(q,'Yes','select');p['applicantProfile']['employerQuestions'][0]['source']='cv_and_job';self.assertFalse(build_plan(p,[field(q,'select',options=['Yes','No'])])['answers'])
   q='Tell us your motivation';p=self.payload(q,'I would work for Company One.','textarea',jobSpecific=True,jobId='other');p['applicantProfile']['employerQuestions'][0]['source']='cv_and_job';r=build_plan(p,[field(q,'textarea')]);self.assertTrue(all('Company One' not in a['value'] for a in r['answers']))
- def test_consent_remains_manual_but_explicit_eligibility_answers_are_reusable(self):
+ def test_consent_remains_manual_and_eligibility_uses_the_current_profile(self):
   q='I agree to these privacy terms';r=build_plan(self.payload(q,'Yes','checkbox'),[field(q,'checkbox')]);self.assertFalse(r['answers'])
-  q='Are you authorized to work in USA?';r=build_plan(self.payload(q,'Yes','select'),[field(q,'select',options=['Yes','No'])]);self.assertEqual(r['answers'][0]['source'],'saved_profile');self.assertEqual(r['answers'][0]['value'],'Yes')
+  q='Are you authorized to work in USA?';p=self.payload(q,'Yes','select');p['applicantProfile']['usaRightToWork']=False
+  r=build_plan(p,[field(q,'select',options=['Yes','No'])]);self.assertEqual(r['answers'][0]['source'],'edit_profile');self.assertEqual(r['answers'][0]['value'],'No')
  def test_edited_short_profile_answer_overrides_only_the_exact_question(self):
   p=self.payload('City','Lagos');p['applicantProfile']['city']='Abuja'
   r=build_plan(p,[field('City'),field('Location (City)')]);answers={a['field_id']:a for a in r['answers']}
-  self.assertEqual(answers['City']['value'],'Lagos');self.assertEqual(answers['City']['source'],'saved_profile');self.assertEqual(answers['Location (City)']['value'],'Abuja')
+  self.assertEqual(answers['City']['value'],'Abuja');self.assertEqual(answers['City']['source'],'edit_profile');self.assertEqual(answers['Location (City)']['value'],'Abuja')
  def test_existing_salary_edits_work_for_a_different_employer(self):
   q='Expected yearly salary USD';p=self.payload(q,'90000','number',jobId='one',reusePolicy='job_only')
-  self.assertEqual(build_plan(p,[field(q,'number')])['answers'][0]['value'],'90000')
-  p['job']['id']='other';self.assertEqual(build_plan(p,[field(q,'number')])['answers'][0]['value'],'90000')
+  p['applicantProfile']['expectedSalary']={'amount':2000,'currency':'USD','period':'month'}
+  self.assertEqual(build_plan(p,[field(q,'number')])['answers'][0]['value'],'24000')
+  p['job']['id']='other';self.assertEqual(build_plan(p,[field(q,'number')])['answers'][0]['value'],'24000')
  def test_manual_reference_is_never_used_as_an_automatic_answer(self):
   q='Do you require sponsorship for this role?';p=self.payload(q,'No','select',reusePolicy='manual_only')
   self.assertFalse(build_plan(p,[field(q,'select',options=['Yes','No'])])['answers'])
  def test_case_insensitive_explicit_choice_matches_the_actual_dropdown(self):
-  q='Are you authorized to work in USA?';r=build_plan(self.payload(q,'yes','select'),[field(q,'select',options=['Yes','No'])]);self.assertEqual(r['answers'][0]['value'],'Yes')
+  q='Have you worked with Kubernetes?';r=build_plan(self.payload(q,'yes','select'),[field(q,'select',options=['Yes','No'])]);self.assertEqual(r['answers'][0]['value'],'Yes')
  def test_changed_choices_and_ambiguous_labels_do_not_inherit_old_answers(self):
   q='Have you worked with Kubernetes?';p=self.payload(q,'Yes','select');self.assertFalse(build_plan(p,[field(q,'select',options=['Experienced','New to this'])])['answers'])
   r=build_plan(p,[field(q,'select',options=['Yes','No']),field(q,'select',options=['Yes','No'])]);self.assertFalse(r['answers'])
@@ -40,10 +42,10 @@ class AnswerMemoryTests(unittest.TestCase):
   self.assertFalse(automation_check('Have you worked with AI tools?',['Yes','No']))
 
  def test_answers_beyond_forty_use_the_latest_saved_answer_across_jobs(self):
-  q='Expected yearly salary USD';p=self.payload(q,'90000','number',jobId='one',reusePolicy='job_only')
+  q='Preferred weekly schedule hours';p=self.payload(q,'40','number',jobId='one',reusePolicy='job_only')
   row=p['applicantProfile']['employerQuestions'][0];row['updatedAt']='2026-11-02T10:00:00Z'
-  p['applicantProfile']['employerQuestions']=[{**row,'question':f'Other question {i}'} for i in range(60)]+[{**row,'jobId':'two','answer':'80000','updatedAt':'2026-11-02T09:00:00Z'},row]
-  self.assertEqual(build_plan(p,[field(q,'number')])['answers'][0]['value'],'90000')
+  p['applicantProfile']['employerQuestions']=[{**row,'question':f'Other question {i}'} for i in range(60)]+[{**row,'jobId':'two','answer':'30','updatedAt':'2026-11-02T09:00:00Z'},row]
+  self.assertEqual(build_plan(p,[field(q,'number')])['answers'][0]['value'],'40')
 
  def test_same_question_in_other_control_does_not_hide_a_compatible_saved_answer(self):
   q='Have you worked with Kubernetes?';p=self.payload(q,'Yes','select')

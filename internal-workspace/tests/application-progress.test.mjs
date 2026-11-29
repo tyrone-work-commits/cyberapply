@@ -60,10 +60,22 @@ test('recorded actions distinguish an unopened form from an actual Submit attemp
  const item=request({status:'uncertain',report:{journey:{version:1,form_found:false,cv_attached:false,continue_click_attempts:0,submit_click_attempts:0}}});
  const progress=applicationProgress(item,now);
  assert.equal(progress.canQueue,false);assert.equal(progress.group,'check_outcome');
- assert.ok(progress.actionEvidence.includes('Submit attempts: 0.'));
+ assert.ok(progress.actionEvidence.includes('Agent Submit clicks: 0.'));
  assert.ok(progress.actionEvidence.includes('Application form not recorded as located.'));
  const submitted=applicationProgress(request({status:'uncertain',report:{journey:{version:1,form_found:true,cv_attached:true,continue_click_attempts:2,submit_click_attempts:1}}}),now);
- assert.ok(submitted.actionEvidence.includes('Submit attempts: 1.'));assert.equal(submitted.canQueue,false);
+ assert.ok(submitted.actionEvidence.includes('Agent Submit clicks: 1.'));assert.equal(submitted.canQueue,false);
+});
+
+test('manual Submit observations stay separate from agent clicks and never imply confirmation',()=>{
+ const item=request({status:'uncertain',report:{journey:{version:1,submit_click_attempts:0,human_submit_observed:2,manual_submit_observed:true},manual_submission:{human_submit_observed:2}}}),before=structuredClone(item);
+ const progress=applicationProgress(item,now);
+ assert.ok(progress.actionEvidence.includes('Agent Submit clicks: 0.'));
+ assert.ok(progress.actionEvidence.includes('Your Submit clicks observed: 2.'));
+ assert.equal(progress.group,'check_outcome');assert.deepEqual(item,before);
+ const fallback=applicationProgress(request({report:{journey:{version:1},manual_submission:{human_submit_observed:3}}}),now);
+ assert.ok(fallback.actionEvidence.includes('Your Submit clicks observed: 3.'));
+ const unknown=applicationProgress(request({report:{journey:{version:1,manual_submit_observed:true}}}),now);
+ assert.ok(unknown.actionEvidence.includes('Manual submission activity observed; click count unavailable.'));
 });
 
 test('legacy six-step reports explain missing evidence without rewriting saved status or enabling another application',()=>{

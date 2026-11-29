@@ -4,6 +4,16 @@ Source: the user's 28-page Cyber Apply Upgrade Plan PDF. It describes the retire
 
 ## Ordered checkpoints
 
+### 29 November 2026 — Answer sources, submission counters and current guidance (audit items 1, 6, 7)
+
+Current Account Profile facts and the exact selected CV's email/professional links now precede cross-application Answers library values and stale agent prefills in both the planner and editable Applications controls. Missing designated facts remain blank rather than falling back to an obsolete personal answer. Exact answers explicitly approved for the current application remain usable; phone country retains its saved international-phone mapping. Ordinary library reuse, experience questions, captured choices and human/consent/manual Submit boundaries remain intact. Completed applications continue to show their actual recorded values.
+
+Applications distinguishes Agent Continue/Submit clicks from observed manual Submit clicks. Duplicate copies of the same manual observation are not added together; missing counts remain explicitly unrecorded. Clicks, including failed attempts, never imply employer confirmation or alter an application's outcome.
+
+Help and the existing 17-step tutorial now describe current Profile/CV priority, private recording retention after application deletion, Private videos, timeline playback and separate manual counters. Removed obsolete interview-practice, notification-preference, Watch from beginning and removed CV-tool guidance. No sign-in, shared styles, application records, videos or employer forms were changed.
+
+Validation: 25 focused native tests plus three subtests passed both in the working checkout and a clean export excluding unrelated pending native edits. All 46 focused web tests passed, including source precedence, actual answer controls, immutable progress evidence, owner-scoped export and current Help/tutorial guidance. TypeScript and production build passed. Isolated rendered Help/all 17 tutorial descriptions had no horizontal overflow or clipped text at 375/768/1200px. No real application was filled, queued, submitted or retried. Existing three Applied records remained at revision 903. Prior Wiz footage recovery is complete; full production-download verification still awaits the pending user browser check. Publication/reporting follows.
+
 ### 29 November 2026 — Preserve long employer dropdown labels (audit item 5)
 
 Removed the silent 200-character option cutoffs from linked-menu capture, selected chips, native form inspection/report delivery, public question feeds, Applications controls and Answers library. Full distinct labels now survive capture, saving, prefilling and exact verified browser selection. A shared per-label bound of 4,000 UTF-16 units and a 24,000-byte per-question catalog retain bounded inputs: an option that cannot fit is omitted whole and the catalog is explicitly marked incomplete, never shortened into another option. Native matching pauses on an overlong linked option rather than selecting a clipped prefix. Metadata delivery uses UTF-8 JSON and preserves a supported full selected answer; existing per-owner storage and HTTP limits remain. Ordinary employer question controls, checkbox consent, human/AI verification, CAPTCHA and manual Submit boundaries are unchanged.

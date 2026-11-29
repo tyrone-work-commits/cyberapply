@@ -79,7 +79,6 @@ export function applicationAnswerPrefill(application:ApplicationRequest,entry:Re
  // Reference-only applications show what was actually used, never newer profile proposals.
  if(!canEditApplicationQuestions(application))return recorded?fit(recorded.value,recordedSource,true):blank;
  if(manualAnswerOnly(question,choices.options))return blank;
- if(recorded&&(!duration||['saved_profile','user_confirmed'].includes(String(recorded.source)))){const answer=fit(recorded.value,recordedSource);if(answer.value)return answer;}
  if(entry.phoneCountry===true){
   const phone=(profile||application.applicantProfile)?.phone||'';if(!/^\+[1-9]\d{7,14}$/.test(phone))return blank;
   const matches=choices.options.map(option=>({option,code:/\+(\d{1,4})\b/.exec(option)?.[1]})).filter(item=>item.code&&phone.startsWith('+'+item.code));
@@ -89,7 +88,8 @@ export function applicationAnswerPrefill(application:ApplicationRequest,entry:Re
  const authoritative=profileValue(question,entry,profile||application.applicantProfile);
  if(authoritative.matched)return fit(authoritative.value,'profile');
  const cvKey=/^(?:your )?(?:e-?mail(?: address)?)\s*\*?$/i.test(question.trim())?'email':/\blinkedin\b/i.test(question)?'linkedInUrl':/\bgithub\b/i.test(question)?'githubRepositoryUrl':/\b(?:portfolio|personal website)\b/i.test(question)?'portfolioWebsiteUrl':null;
- if(cvKey){const facts=extractCandidateFacts(application.candidate.resumeText),answer=fit(facts[cvKey],'cv');if(answer.value)return answer;}
+ if(cvKey){const facts=extractCandidateFacts(application.candidate.resumeText);return fit(facts[cvKey],'cv');}
+ if(recorded&&(!duration||['saved_profile','user_confirmed'].includes(String(recorded.source)))){const answer=fit(recorded.value,recordedSource);if(answer.value)return answer;}
  const kind=choices.isCheckbox?'checkbox':choices.isDropdown?'select':String(entry.field_type||'text');
  const saved=memory.filter(item=>employerQuestionKey(item.question)===key&&answerControlGroup(item.fieldType)===answerControlGroup(kind)&&item.status==='answered'&&item.answer.trim()&&(!duration||item.source==='user')&&item.reusePolicy!=='manual_only'&&(!item.jobSpecific&&item.reusePolicy!=='job_only'||item.reusePolicy==='exact_question'||item.jobId===application.jobId)&&(!['cv','cv_and_job'].includes(item.source)||!!application.cvSha256&&item.cvSha256===application.cvSha256)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
  for(const item of saved){const answer=fit(item.answer,'library');if(answer.value)return answer;}

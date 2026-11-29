@@ -195,31 +195,35 @@ def build_plan(payload: dict, fields: list[dict], research: dict | None = None) 
             continue
         profile_key=profile_field(question)
         linkedin_field=bool(re.fullmatch(r'(?:(?:please )?(?:provide|enter|share|add)\s+)?(?:your\s+)?linked\s*in(?: profile)?(?: website| link| url| address)?',normalized))
+        cv_key=('linkedin' if linkedin_field else 'email' if re.fullmatch(r'(?:your )?(?:email|e-mail)(?: address)?',normalized) else
+                'github' if re.fullmatch(r'(?:your )?github(?: repository| profile| link| url)?',normalized) else
+                'portfolio' if re.fullmatch(r'(?:your )?(?:portfolio|personal)(?: website| link| url)?',normalized) else None)
         profile_reason=""
         remembered=remembered_answer(payload,question,field) if sum(_question_key(str(f.get('label','')))==_question_key(question) and f.get('type','text')==kind for f in fields)==1 else None
         if experience_duration_question(question) and not user_supplied and not remembered:
             unresolved.append({'field_id':field.get('id'),'question':question,'field_type':kind,'source':'user_input','reason':'Enter your experience answer in Answer this employer’s questions. Approve and save adds it to Answers library for matching questions; no profile total or CV estimate is used.'})
             continue
-        if field.get('multiple'):
-            if user_supplied:value,source,proof=confirmed_value,'user_confirmed',confirmed_proof
-            elif remembered:value,proof=remembered;source='saved_profile'
-        elif field.get('phoneCountry') is True or profile_key in {'cityStateZipCode','firstName','middleName','lastName','fullName','country','phone'}:
+        # Current application approvals are intentional; cross-application
+        # library/recorded values cannot override the designated current sources.
+        if field.get('phoneCountry') is True:
             value,proof,profile_reason=saved_profile_answer(payload,question,field)
             source='edit_profile'
-        elif remembered and not user_supplied:
-            value,proof=remembered;source='saved_profile'
+        elif user_supplied:
+            value,source,proof=confirmed_value,'user_confirmed',confirmed_proof
         elif profile_key and kind not in {"password","hidden","file"}:
             value,proof,profile_reason=saved_profile_answer(payload,question,field)
             source="edit_profile"
         elif profile_key:
             profile_reason="This personal detail needs a supported field and the matching saved Edit Profile value."
-        elif linkedin_field:
-            value=facts['linkedin'] if kind not in {'password','hidden','file'} else None
-            source='cv';proof='LinkedIn profile URL extracted from the exact chosen CV.'
+        elif cv_key:
+            value=facts[cv_key] if kind not in {'password','hidden','file'} else None
+            source='cv';proof='Contact detail or professional link extracted from the exact chosen CV.'
         elif reviewed_letter and re.fullmatch(r"(?:cover|covering|motivation) letter",normalized) and kind not in {"password","hidden"}:
             value,source,proof=cover_letter,"user_confirmed","Reviewed cover letter explicitly attached to this exact application."
-        elif user_supplied:
-            value, source, proof = confirmed_value, "user_confirmed", confirmed_proof
+        elif remembered:
+            value,proof=remembered;source='saved_profile'
+        elif field.get('multiple'):
+            pass
         elif kind not in {"password","hidden","file"} and not _UNSUPPORTED.search(question) and (match:=experience_answer(question,text,kind)):
             value,proof,generated=match
             source="cv_and_job" if generated else "cv"
@@ -272,7 +276,7 @@ def build_plan(payload: dict, fields: list[dict], research: dict | None = None) 
             if linkedin_field:reason='No supported personal LinkedIn profile URL was found in the chosen CV. Upload a CV containing the correct LinkedIn link; no saved answer or generated replacement is used.'
             if kind == "file":
                 reason = "The browser runner must upload the selected CV or a separately generated cover-letter file."
-            if user_supplied and confirmed_value is None and not profile_key:
+            if user_supplied and confirmed_value is None:
                 reason = confirmed_proof
             unresolved.append({"field_id": field.get("id"), "question": question, "field_type":kind,"reason": reason, **({"source":"edit_profile","profile_field":profile_key} if profile_key else {})})
     return {"answers": answers, "unresolved": unresolved, "cover_letter": cover_letter, "experience": experience,

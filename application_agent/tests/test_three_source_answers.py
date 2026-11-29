@@ -30,7 +30,7 @@ class ThreeSourceAnswersTests(unittest.TestCase):
         result = build_plan(self.payload(), self.fields())
         self.assertFalse(result['unresolved'])
         answers = {a['field_id']: a for a in result['answers']}
-        self.assertEqual(answers['First name']['value'], 'Fictional Profile Name')
+        self.assertEqual(answers['First name']['value'], 'Fictional')
         self.assertEqual(answers['Location (City)']['value'], 'Abuja')
         self.assertEqual(answers['Expected yearly salary USD']['value'], '24000')
         self.assertEqual(answers['Email']['value'], 'user@example.test')
