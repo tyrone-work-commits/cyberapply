@@ -27,21 +27,25 @@ def test_unique_matching_does_not_fuzz_or_take_first():
     assert unique_option('Eligibility', 'Yes', ['Yes, with sponsorship', 'No'], PROFILE) is None
 
 
-def test_cv_year_bucket_requires_exact_duration_and_one_unambiguous_range():
+def test_experience_bucket_requires_a_saved_user_answer_not_a_cv_estimate():
     question = {'id': 'years', 'label': 'Years of cybersecurity experience', 'type': 'select', 'required': True,
                 'options': ['Less than 1 year', '1-2 years', '3-5 years', '5+ years']}
-    result = build_plan(payload(), [question])
+    for text in [CV, CV.replace('Jan 2023 - Dec 2024', '2021 - 2024'), 'Alex\nSkills: Splunk']:
+        result = build_plan(payload(cv=text), [question])
+        assert not result['answers']
+        assert result['unresolved'][0]['source'] == 'user_input'
+    profile = {**PROFILE, 'employerQuestions': [{'question': question['label'], 'fieldType': 'select',
+                'answer': '1-2 years', 'source': 'user'}]}
+    result = build_plan(payload(profile), [question])
     assert result['answers'][0]['value'] == '1-2 years'
-    assert result['answers'][0]['source'] == 'cv'
-    assert 'SOC Analyst' in result['answers'][0]['evidence']
-    assert not build_plan(payload(), [{**question, 'options': ['1-2 years', '2-3 years']}])['answers']
-    assert not build_plan(payload(cv=CV.replace('Jan 2023 - Dec 2024', '2021 - 2024')), [question])['answers']
-    assert not build_plan(payload(cv='Alex\nSkills: Splunk'), [question])['answers']
+    assert result['answers'][0]['source'] == 'saved_profile'
+    assert not build_plan(payload(profile), [{**question, 'options': ['3-5 years', '5+ years']}])['answers']
+    assert not build_plan(payload(profile), [{**question, 'options': ['1-2 years', '1-2 years']}])['answers']
     assert unique_option('Years', '2', ['2+ years'], PROFILE) is None
 
 
 @pytest.mark.parametrize('custom', [False, True])
-def test_profile_choices_and_cv_experience_reach_native_and_custom_controls(custom):
+def test_profile_choices_and_saved_experience_reach_native_and_custom_controls(custom):
     definitions = [
         {'label': 'Location (City)', 'options': ['Dallas, TX, United States', 'Dallas, OR, United States']},
         {'label': 'State', 'options': ['TX', 'CA']},
@@ -52,7 +56,9 @@ def test_profile_choices_and_cv_experience_reach_native_and_custom_controls(cust
     html = dropdowns(definitions) if custom else FORM.replace('{extra}', ''.join(
         f'<label>{d["label"]}<select required><option value="">Choose</option>' +
         ''.join(f'<option>{o}</option>' for o in d['options']) + '</select></label>' for d in definitions))
-    result, posts = run(html, payload=payload(), planner=build_plan, submit=False)
+    profile = {**PROFILE, 'employerQuestions': [{'question': 'Years of cybersecurity experience',
+                'fieldType': 'select', 'answer': '1-2 years', 'source': 'user'}]}
+    result, posts = run(html, payload=payload(profile), planner=build_plan, submit=False)
     assert not posts and not result['report']['unresolved'], result
     values = {row['question']: row.get('selected_option', row['value']) for row in result['report']['answers']}
     assert [values[d['label']] for d in definitions] == ['Dallas, TX, United States', 'TX', 'United States', '1-2 years', 'Yes.']

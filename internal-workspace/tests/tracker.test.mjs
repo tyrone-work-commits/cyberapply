@@ -1,5 +1,6 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import ts from 'typescript';import {mkdir,readFile,writeFile} from 'node:fs/promises';
-const dir='.sites-runtime/tracker-tests';await mkdir(dir,{recursive:true});for(const name of ['tracker','application-progress'])await writeFile(`${dir}/${name}.mjs`,ts.transpileModule(await readFile(`lib/${name}.ts`,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replace(/from '(\.\/[^']+)'/g,"from '$1.mjs'"));const t=await import('../'+dir+'/tracker.mjs');const at='2026-11-05T10:00:00Z';
+import {compileLibrary} from './support/compile-library.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';
+const dir='.sites-runtime/tracker-tests';await compileLibrary(dir,['tracker','application-progress']);const t=await import('../'+dir+'/tracker.mjs');const at='2026-11-05T10:00:00Z';
 const job={id:'job',title:'Fictional analyst',company:'Fictional company',url:'https://example.test/job',description:'An isolated unit-test vacancy.',location:'Example City',skills:[],saved:true,createdAt:at};
 const state={jobs:[job],applications:[{id:'request',jobId:'job',at,status:'queued',candidate:{},sourceUrl:job.url}]};
 const fields=data=>Object.fromEntries(Object.entries(data).filter(([key])=>!['createdAt','timeline','origin','stageSetByUser'].includes(key)));
