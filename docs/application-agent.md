@@ -1,5 +1,11 @@
 # CV application agent — 29 October 2026
 
+## Recording delivery recovery — 29 November 2026
+
+Recording delivery is media-only. Pending checkpoints are interleaved across attempts in bounded parallel batches, guarded against a second process using the same outbox. Corrupt journals do not stop other videos. A missing destination or claim/checksum conflict pauses that media locally instead of endlessly replaying it or deleting recoverable footage. An explicit video-deletion tombstone remains authoritative. Final saved status is published after the outbox drains, including when a previous upload-pending status used the same capture version. Uploads use the existing checksum-checked idempotent POST; video recovery never claims or retries a job.
+
+The server admits earlier media only when its signed-in owner still owns the application and a retained retry record or an already-stored private recording proves that exact attempt. The 30-day media window, deletion checks and SHA-256 enforcement remain. This does not grant CV access, employer authorization or a reusable form claim. Watch recording distinguishes delayed delivery from normal finalization. Historical ten-minute recordings explicitly remain partial: footage never captured cannot be reconstructed. New captures retain the existing uncapped checkpoint recorder, ordinary manual-action capture and private-verification masking.
+
 ## Experience answers belong in Applications and Answers library — 27 November 2026
 
 Years of experience is no longer an Account Profile field in setup or Edit Profile. Current reads strip the retired profile total; historical application evidence is retained. A newly encountered experience-duration question (including required text/number fields and offered choices) pauses in the existing **Answer this employer’s questions** section, even if dated CV work could produce an estimate. The applicant supplies and approves the exact answer. Saving retains that question/answer in the application and Answers library for future matching questions and compatible employer choices. Previously confirmed application answers and user-saved library answers remain usable. Ordinary experience prose, original CV files, security checks and manual final Submit retain their existing behavior.

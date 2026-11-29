@@ -21,10 +21,6 @@ def upload_recording(site,token,task,info,site_access_token=None):
     path=info['path'];size=path.stat().st_size
     with path.open('rb') as file:checksum=hashlib.file_digest(file,'sha256').hexdigest()
     query=urlencode({'requestId':task['requestId'],'claimId':task['claimId'],**({'part':info['part']} if 'part' in info else {})})
-    status=call_site(site,token,'/api/application-agent/recording?'+query,site_access_token=site_access_token)
-    if status.get('saved'):
-        if status.get('sha256')!=checksum:raise ValueError('A different recording is already saved for this run.')
-        return status
     headers={'Authorization':'Bearer '+token,'Content-Type':'video/mp4','Content-Length':str(size),
              'X-Recording-SHA256':checksum,'X-Recording-Duration':str(info['duration']),
              'X-Recording-Started-At':info['startedAt'],'X-Recording-Partial':'true' if info['partial'] else 'false',
@@ -215,7 +211,7 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
                 except Exception:
                     if attempt:print('Application recording upload could not be confirmed. Application outcome is unchanged.')
         if watch:watch.cleanup_recording()
-    print("Application agent:", result["status"], "—", result["message"])
+    print("Application agent:", result["status"], "â€”", result["message"])
     return True
 
 

@@ -15,3 +15,12 @@ export function recordingRange(header:string|null,size:number):{offset:number;le
 export function recordingClaimValid(item:{status:string;claim?:{id:string;at:string}},claimId:string,now=Date.now()){
  const at=Date.parse(item.claim?.at||'');return item.claim?.id===claimId&&item.status!=='queued'&&Number.isFinite(at)&&at<=now+60000&&at>=now-30*86400000;
 }
+
+/** Media-only evidence for an earlier attempt; never a reusable form claim. */
+export function retainedRecordingClaim(item:{at?:string;manualRetryHistory?:{claimId:string;closedAt:string}[]},claimId:string,stored:{claimId?:string;startedAt?:string}|undefined,now=Date.now()){
+ const history=item.manualRetryHistory?.find(row=>row.claimId===claimId);
+ const at=history?item.at:stored?.claimId===claimId?stored.startedAt:undefined;
+ const time=Date.parse(at||''),end=history?Date.parse(history.closedAt):now;
+ if(!Number.isFinite(time)||!Number.isFinite(end)||time<now-30*86400000||time>now+60000||end<time||end>now+60000)return null;
+ return {id:claimId,at:new Date(time).toISOString()};
+}

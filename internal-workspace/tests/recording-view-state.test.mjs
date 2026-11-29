@@ -45,6 +45,13 @@ test('polling continues after saved footage so later attempts and delayed upload
  assert.equal(recordingPollDelay(snapshot({applicationStatus:'needs_attention'}),true),5000,'the live player keeps checking during ordinary answer entry');
 });
 
+test('a stale upload reports a delay rather than promising that it is still finishing normally',()=>{
+ const s=snapshot({applicationStatus:'applied',status:{state:'upload_pending',attempt:'old',at,parts:10,code:''}});
+ assert.match(recordingAvailability(s,Date.parse(at)+121000).heading,/delayed/);
+ assert.equal(recordingAvailability(s,Date.parse(at)+121000).ready,false);
+ assert.match(recordingViewMessage(snapshot({applicationStatus:'applied',items:[{...old,partial:true,reason:'recording_limit'}]})),/ten-minute.*later actions were not recorded/);
+});
+
 test('live video stays open at an input pause, waits through queuing and resumes without declaring an ended stream',()=>{
  const waiting=liveVideoPhase('needs_attention',null,true,false);
  assert.equal(waiting.caption,'Agent has requested user input');assert.equal(waiting.ongoing,true);assert.match(waiting.label,/Live.*waiting for user input/);

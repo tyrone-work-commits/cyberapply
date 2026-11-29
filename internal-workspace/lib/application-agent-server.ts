@@ -462,7 +462,7 @@ export async function saveRecording(request:Request){
  let writtenKey:string|undefined;
  try{
   const user=await worker(request),url=new URL(request.url),ids=claimBody.parse({requestId:url.searchParams.get('requestId'),claimId:url.searchParams.get('claimId')});
-  const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,ids.requestId,current);
+  const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,ids.requestId,current,ids.claimId);
   if(!recordingClaimValid(item,ids.claimId))throw new DomainError('This recording does not match a recent application run.',409);
   await rememberPrivateVideoTitle(user,ids.requestId,current);
   const partValue=url.searchParams.get('part'),part=partValue===null?undefined:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).parse(partValue);
@@ -483,7 +483,7 @@ export async function saveRecording(request:Request){
   const result=settled[1];if(result.status==='fulfilled'&&!result.value){const same=await files().head(key);if(same?.customMetadata?.sha256!==checksum)throw new DomainError('A different recording is already saved for this run.',409);return response({saved:true,alreadySaved:true});}
   writtenKey=key;
   // Do not leave a video behind if its owner/application was deleted during upload.
-  const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,ids.requestId,latest);
+  const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,ids.requestId,latest,ids.claimId);
   writtenKey=undefined;return response({saved:true,attempt:ids.claimId});
  }catch(error){
   if(writtenKey)try{await files().delete(writtenKey);}catch{}
@@ -523,11 +523,11 @@ export async function recordingViewer(request:Request,library=false){try{
 // Recording-only progress survives an expired form lease; it cannot alter the job outcome.
 export async function recordingStatus(request:Request){try{
  const user=await worker(request),body=claimBody.extend({state:z.enum(['capturing','upload_pending','saved','failed','interrupted']),code:z.enum(['','recording_limit','capture_interrupted','no_frames','runner_interrupted','upload_retrying']),parts:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),partial:z.boolean()}).strict().parse(await json(request));
- const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,body.requestId,current);
+ const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,body.requestId,current,body.claimId);
  if(!recordingClaimValid(item,body.claimId))throw new DomainError('This recording does not match an owned application run.',409);
  const key=recordingStatusKey(user.userId,body.requestId,body.claimId);
  await files().put(key,JSON.stringify({state:body.state,code:body.code,parts:body.parts,partial:body.partial,at:new Date().toISOString(),attempt:body.claimId}));
- try{const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,body.requestId,latest);}catch(error){await files().delete(key);throw error;}
+ try{const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,body.requestId,latest,body.claimId);}catch(error){await files().delete(key);throw error;}
  return response({saved:true});
 }catch(error){return failure(error);}}
 

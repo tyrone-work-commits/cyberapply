@@ -87,6 +87,14 @@ const streamed=createFile(true);streamed.appendBuffer(Object.assign(downloaded.d
 const streamedInfo=streamed.getInfo();eq(streamedInfo.duration/streamedInfo.timescale,6);eq(streamedInfo.videoTracks[0].nb_samples,48);
 eq((await call('/api/workspace')).data.state.applications.find(a=>a.id===longTask.requestId).status,'applied');
 current=(await call('/api/workspace')).data;eq(current.state.applications.length,2);eq(current.state.applications.find(a=>a.id===task.requestId).status,'uncertain');
+// Old media admission must be proven by existing owned footage, without
+// reviving an employer claim or modifying its recorded outcome.
+const oldClaimBody={...ids,state:'saved',code:'',parts:1,partial:false};
+eq((await call('/api/application-agent/recording-status',{method:'POST',headers:worker,body:oldClaimBody})).status,200);
+eq((await call(uploadPath,{headers:worker})).status,200);
+eq((await call('/api/application-agent/recording?'+new URLSearchParams({requestId:task.requestId,claimId:longTask.claimId}),{headers:worker})).status,409,'another request claim is not media admission');
+eq((await call('/api/workspace')).data.state.applications.find(a=>a.id===task.requestId).claim.id,resumed.claimId);
+eq((await call('/api/workspace')).data.state.applications.find(a=>a.id===longTask.requestId).status,'applied');
 await act({type:'clear_applications',confirmation:'CLEAR_APPLICATIONS'});eq((await call(media)).status,200);
 r=await call('/api/applications/delete',{method:'POST',body:{revision:current.revision,scope:'cleared',confirmation:'PERMANENTLY DELETE'}});eq(r.status,200);eq((await call(media)).status,404);eq((await call(view)).status,404);
 console.log(`PASS ${checks} recording HTTP checks: checksum/idempotency, post-outcome upload, private ownership, seeking, archive retention, permanent deletion, unchanged outcome.`);

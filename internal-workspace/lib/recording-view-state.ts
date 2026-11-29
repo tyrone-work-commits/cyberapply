@@ -6,7 +6,7 @@ export type RecordingTimeline={duration:number;recordedAt:string;partial:boolean
 
 // Watch Live may replay checkpoints; Watch Recording waits for a finished process.
 // An ended browser or an uploaded checkpoint does not establish completion.
-export function recordingAvailability(snapshot:RecordingSnapshot|null){
+export function recordingAvailability(snapshot:RecordingSnapshot|null,now=Date.now()){
  if(!snapshot)return {ready:false,heading:'Checking application progress',message:'Checking whether the application process has finished.'};
  if(!['applied','failed'].includes(snapshot.applicationStatus))return {
   ready:false,heading:'Application process has not finished',
@@ -15,7 +15,10 @@ export function recordingAvailability(snapshot:RecordingSnapshot|null){
    :'The recording will appear here automatically after the application process finishes. You can use Watch Live to see the available work so far, including while the agent waits for your input or final submission.',
  };
  const status=snapshot.status?.attempt===snapshot.currentAttempt?snapshot.status:null;
- if(status&&['capturing','upload_pending'].includes(status.state))return {ready:false,heading:'Finishing your recording',message:'The application process has ended. Its recording is still being saved or uploaded and will appear here automatically.'};
+ if(status&&['capturing','upload_pending'].includes(status.state)){
+  const delayed=Number.isFinite(Date.parse(status.at))&&now-Date.parse(status.at)>120000;
+  return {ready:false,heading:delayed?'Recording upload delayed':'Finishing your recording',message:delayed?'The application has finished, but its video upload has stopped reporting progress. The background runner will retry video delivery only. This does not restart or resubmit the job application.':'The application process has ended. Its recording is still being saved or uploaded and will appear here automatically.'};
+ }
  return {ready:true,heading:'',message:''};
 }
 
@@ -57,6 +60,7 @@ export function liveVideoPhase(status:string|undefined,info:LiveVideoInfo|null|u
 export function recordingViewMessage(snapshot:RecordingSnapshot,now=Date.now()){
  const attempt=latestRecordingAttempt(snapshot),current=snapshot.items.find(item=>item.attempt===attempt);
  const status=snapshot.status?.attempt===attempt?snapshot.status:null;
+ if(snapshot.items.some(item=>item.reason==='recording_limit')||status?.code==='recording_limit')return 'This video includes an older recording that stopped at the former ten-minute capture limit. Only the captured footage is available; later actions were not recorded. New recorder runs have no fixed duration limit.';
  if(snapshot.applicationStatus==='queued')return 'Showing work recorded so far. The same video will extend when the agent continues and uploads more footage.';
  if(status?.state==='upload_pending')return 'Showing work recorded so far while the updated video finishes uploading. Keep the background agent connected; video-only retries never apply again.';
  if(status?.state==='capturing'){

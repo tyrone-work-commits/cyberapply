@@ -4,6 +4,12 @@ Source: the user's 28-page Cyber Apply Upgrade Plan PDF. It describes the retire
 
 ## Ordered checkpoints
 
+### 29 November 2026 — Recover private recording delivery
+
+Fixed outbox starvation and perpetual old-claim retries with interleaved bounded parallel uploads, owner-outbox process locking, per-attempt conflict pauses, retained local recovery files and bounded status publication. Existing private footage and retained retry history can authorize media-only continuation from earlier attempts, with unchanged owner, deletion, age, checksum and employer-submission boundaries. Delayed uploads and historical ten-minute truncation now have distinct viewer messages. No missing footage is invented or recreated by restarting an employer application.
+
+Validation: 15 native recording/delivery tests, 18 recording/view/MP4 tests, 109 isolated recording HTTP checks and 82 private-video library HTTP checks passed; TypeScript and production build passed. The HTTP checks cover stale media admission, rejection of another request's claim, unchanged application outcome, full streamed MP4 frame/duration checks, deletion behavior and owner isolation. Live recovery and publication details are recorded separately in Linear. Protected authentication and unrelated local agent edits remain unchanged.
+
 ### 27 November 2026 — Remove the profile experience total
 
 Removed Years of experience from shared profile setup/Edit Profile, its onboarding payload/schema and the profile-based builder import. Current workspace reads omit the retired value without rewriting historical application evidence. Employer experience-duration answers now come from the applicant's exact confirmation or a matching user-saved Answers library entry, rather than a profile total or CV-duration estimate. New questions remain in the established in-app employer question controls; saving learns them through the existing library workflow. Other profile fields, CV analysis, verification and submission boundaries are unchanged.

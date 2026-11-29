@@ -2,7 +2,7 @@ import {env} from 'cloudflare:workers';
 import {z} from 'zod';
 import {files,identity,load,response,failure,type Identity,type Snapshot} from './cyber-store';
 import {DomainError,type ApplicationRequest,type Job} from './cyber-domain';
-import {recordingPrefix} from './application-recordings';
+import {recordingPrefix,recordingClaimValid,retainedRecordingClaim} from './application-recordings';
 import {watchStorageKeys} from './agent-watch-storage';
 import {applicationEmployerLink} from './application-employer-link';
 
@@ -27,10 +27,21 @@ export async function privateVideoContext(user:Identity,id:string,library=false,
  return {current,item,row,claimId:item?(item.claim?.id||null):(row?.last_claim||null),status:item?.status||'archived',updatedAt:item?.result?.at||row?.updated_at||item?.at||new Date(0).toISOString(),employer:{title:row?.title||job?.title||'Job title unavailable',company:row?.company||job?.company||'Employer unavailable',url:item?applicationEmployerLink(item,job):null}};
 }
 /** Media-only continuation can finish uploading after record deletion, for the original claim only. */
-export async function privateVideoWorkerItem(user:Identity,id:string,loaded:Snapshot){
+export async function privateVideoWorkerItem(user:Identity,id:string,loaded:Snapshot,mediaClaimId?:string){
  await assertPrivateVideoAvailable(user.userId,id);
  const item=[...(loaded.state.applications||[]),...(loaded.state.applicationArchive?.applications||[])].find(a=>a.id===id&&a.agentVersion===2);
- if(item)return item;
+ if(item){
+  if(!mediaClaimId||recordingClaimValid(item,mediaClaimId))return item;
+  // Only already-owned footage or a saved retry history can admit an older
+  // media stream. No new form authorization, application state or CV access.
+  const prefix=recordingPrefix(user.userId,id)+mediaClaimId;
+  const options={prefix,limit:2,include:['customMetadata']};
+  const page=await files().list(options);
+  const stored=page.objects.find(object=>object.key.startsWith(prefix)&&/^(?:-part-\d{3,16})?\.mp4$/.test(object.key.slice(prefix.length))&&object.customMetadata?.claimId===mediaClaimId);
+  const claim=retainedRecordingClaim(item,mediaClaimId,stored?.customMetadata);
+  if(!claim)throw new DomainError('This recording is not linked to an owned saved application attempt.',409);
+  return {...item,status:'archived' as const,claim};
+ }
  const row=await privateVideoRow(user.userId,id);
  if(!row||row.state!=='saved'||!row.last_claim||!row.claim_at)throw new DomainError('This recording does not belong to an owned application run.',404);
  return {status:'archived',claim:{id:row.last_claim,at:row.claim_at}};
