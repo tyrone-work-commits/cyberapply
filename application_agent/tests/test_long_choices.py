@@ -1,5 +1,6 @@
 """Long labels remain exact; every employer interaction is an isolated fixture."""
 from unittest.mock import Mock,patch
+import pytest
 from application_agent.choice_catalog import choice_catalog
 from application_agent.form_choices import capture_application_choices
 from application_agent.runner import deliver_questions
@@ -42,8 +43,9 @@ def test_linked_dropdown_selects_the_exact_long_confirmed_option():
     assert question['options']==OPTIONS and not question['optionsTruncated']
     assert next(row['selected_option'] for row in result['report']['answers'] if row['question']==q)==OPTIONS[1]
 
-def test_oversized_linked_dropdown_pauses_instead_of_selecting_a_shortened_label():
-    q='Preferred team?';oversized='x'*4001
+@pytest.mark.parametrize('oversized',['x'*4001,'🙂'*2001],ids=['ascii','unicode'])
+def test_oversized_linked_dropdown_pauses_instead_of_selecting_a_shortened_label(oversized):
+    q='Preferred team?'
     result,posts=run(dropdowns([{'label':q,'options':[oversized]}]),payload={**PAYLOAD,'confirmedAnswers':[{'question':q,'value':oversized}]},planner=build_plan)
     assert result['status']=='needs_attention' and not posts,result
     question=next(row for row in result['report']['questions'] if row['question']==q)

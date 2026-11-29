@@ -101,7 +101,7 @@ def _options(popup):
     choices = controls.evaluate_all("""items=>items.map((e,index)=>({index,label:(e.innerText||'').trim(),
       usable:!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[aria-hidden=true],[inert],[aria-disabled=true]')&&!e.matches(':disabled')
     })).filter(x=>x.usable&&x.label).map(x=>[x.index,x.label.slice(0,4001)])""")
-    if any(len(label.encode('utf-16-le'))//2>MAX_OPTION_LENGTH for _,label in choices):
+    if any(len(label.encode('utf-16-le','surrogatepass'))//2>MAX_OPTION_LENGTH for _,label in choices):
         raise DropdownAttention('An employer option is too long to capture intact. Its text was not shortened; review this dropdown yourself.')
     return controls, choices
 
