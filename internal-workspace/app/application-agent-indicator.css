@@ -1,0 +1,7 @@
+.agent-applications .application-card-statuses{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;flex-shrink:0;max-width:100%}
+.agent-applications .application-agent-indicator{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;font-size:.875rem;line-height:1.4;color:var(--muted);background:var(--panel-soft);max-width:100%}
+.application-agent-indicator .application-agent-presence-dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.agent-applications .application-agent-indicator.online,.agent-applications .application-agent-indicator.working{color:var(--accent);background:var(--accent-soft)}
+.agent-applications .application-agent-indicator.attention{color:#946200;background:#fff5db}
+.application-agent-indicator:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:650px){.agent-applications .application-card-statuses{justify-content:flex-start;flex-shrink:1}}
