@@ -77,6 +77,8 @@ class RecaptchaAccess:
         try:
             if recaptcha_resource(response.url) and 400<=response.status<=599:
                 self._diagnostic(response.request,'http_error',status=response.status)
+            elif recaptcha_resource(response.url) and response.request.resource_type=='script' and 200<=response.status<400:
+                self._diagnostic(response.request,'bootstrap_response',status=response.status)
         except Exception:pass
 
     def observe_failure(self,request):
@@ -100,25 +102,39 @@ class RecaptchaAccess:
         self.pending.update(self.pins)
         if request.method=='GET' and request.resource_type in {'script','document'} and len(self.resources)<10:
             frame=request.frame
+            document=None
+            if request.resource_type=='script' and urlsplit(request.url).path in {'/recaptcha/api.js','/recaptcha/enterprise.js'}:
+                try:document=frame.evaluate_handle('()=>document')
+                except Exception:pass  # Without document identity, only an existing script can be restored.
             self.resources[(id(frame),request.url)]={'kind':request.resource_type,'frame':frame,'document_url':frame.url,
+                'document':document,
                 'parent':frame.parent_frame if request.resource_type=='document' else None,
                 'parent_url':frame.parent_frame.url if request.resource_type=='document' and frame.parent_frame else None}
         return False
 
-    def restore(self,page):
+    def restore(self,page,*,allow_removed_script=True):
         # Retry only observed failed bootstrap resources in their original
         # document. Never refresh an employer form, inspect a token or Submit.
         outcome={'attempted':0,'restarted':0,'unavailable':0}
         for key,resource in list(self.resources.items()):
             _,url=key
-            if urlsplit(url).hostname not in self.approved:continue
+            if urlsplit(url).hostname not in self.approved or urlsplit(url).hostname not in self.pins:continue
             self.resources.pop(key,None);outcome['attempted']+=1
             restarted=False
             try:
                 frame=resource['frame']
                 if resource['kind']=='script':
                     if frame in page.frames and not frame.is_detached() and frame.url==resource['document_url']:
-                        restarted=frame.evaluate("""url=>{for(const old of document.querySelectorAll('script[src]'))if(old.src===url){const s=document.createElement('script');for(const a of old.attributes)s.setAttribute(a.name,a.value);old.replaceWith(s);return true;}return false;}""",url) is True
+                        restarted=frame.evaluate("""([url,original,allowRemoved])=>{
+                            if(original&&original!==document)return false;
+                            for(const old of document.querySelectorAll('script[src]'))if(old.src===url){
+                                const s=document.createElement('script');for(const a of old.attributes)s.setAttribute(a.name,a.value);old.replaceWith(s);return true;
+                            }
+                            // Some loaders remove a script after the denied first read.
+                            // Recreate only the observed bootstrap in its identical document.
+                            if(!allowRemoved||Number(window.__cyberapplyManualSubmitCount)>0||!original||!document.head||!['/recaptcha/api.js','/recaptcha/enterprise.js'].includes(new URL(url).pathname))return false;
+                            const s=document.createElement('script');s.src=url;s.async=true;document.head.append(s);return true;
+                        }""",[url,resource.get('document'),allow_removed_script]) is True
                 else:
                     parent=resource['parent']
                     if parent in page.frames and not parent.is_detached() and parent.url==resource['parent_url']:
@@ -129,5 +145,9 @@ class RecaptchaAccess:
                                 target.goto(url,wait_until='domcontentloaded',timeout=5000);restarted=True
                             break
             except Exception:pass  # A disappearing widget must not close/reload the filled form.
+            finally:
+                try:
+                    if resource.get('document') is not None:resource['document'].dispose()
+                except Exception:pass
             outcome['restarted' if restarted else 'unavailable']+=1
         return outcome

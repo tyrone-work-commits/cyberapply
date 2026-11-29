@@ -11,12 +11,16 @@ from application_agent.browser import execute_application
 
 class ExplicitAccess(ManualSubmit):
  def __init__(self,cancel=False):
-  self.page=None;self.context=None;self.events=[];self.current=None;self.cancel=cancel;self.clicked=False
+  self.page=None;self.context=None;self.events=[];self.current=None;self.cancel=cancel;self.clicked=False;self.polls=0
   super().__init__(self.api,{'requestId':'one','claimId':'fixture'},notify=lambda:True)
  def window(self,context,page):self.context,self.page=context,page
+ def minimize(self,context,page):self.context,self.page=context,page
  def api(self,path,body):
   self.events.append(body['event'])
-  if self.current is None:self.current={**body,'state':'cancel_requested' if self.cancel else 'ready','approvedHosts':body['challengeHosts']}
+  if self.current is not None and body['event']=='poll':
+   self.polls+=1
+   if self.polls>12:self.current['state']='cancel_requested';return {'session':self.current}
+  if self.current is None:self.current={**body,'state':'cancel_requested' if self.cancel else 'ready','approvedHosts':body['challengeHosts'],'openRequested':not self.cancel,'openCommandId':'isolated-explicit-open'}
   elif body['event']=='poll' and not self.clicked and not self.cancel:
    self.clicked=True;self.page.get_by_role('button',name='Submit application').click();self.page.wait_for_timeout(150)
   if body['event']=='confirmed':self.current['state']='confirmed'
@@ -215,3 +219,51 @@ def test_native_widget_bootstrap_can_finish_approved_read_before_synthetic_human
     assert result['report']['journey']['submit_click_attempts']==0
     diagnostics=result['report']['manual_submission']['verification_connection']
     assert diagnostics['allowed']>=2
+
+
+def removed_bootstrap_fixture(allow_removed_script=True, navigate=False, observed_submit=False):
+    """A loader removes its failed script; all traffic is served locally."""
+    from playwright.sync_api import sync_playwright
+    access=RecaptchaAccess(RECAPTCHA_HOSTS);served=[];posts=[]
+    top='https://employer.example/apply';script='https://www.recaptcha.net/recaptcha/api.js?render=isolated-fixture'
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(channel='chrome',headless=True)
+        context=browser.new_context(service_workers='block')
+        def route(r):
+            if r.request.method!='GET':posts.append(r.request.method);r.abort();return
+            if r.request.url==script:
+                if access.permit(r.request):served.append('bootstrap');r.fulfill(content_type='text/javascript',body='document.documentElement.dataset.fixtureWidget="loaded";')
+                else:r.abort()
+            elif r.request.url==top:r.fulfill(content_type='text/html',body='<form><input id="preserved" value="Fictional saved answer"><input type="file"><script src="'+script+'" onerror="this.remove()"></script><button type="submit">Submit application</button></form>')
+            else:r.abort()
+        context.route('**/*',route);page=context.new_page();page.goto(top)
+        page.wait_for_function('!document.querySelector("script[src]")')
+        page.locator('input[type=file]').set_input_files({'name':'fictional-cv.txt','mimeType':'text/plain','buffer':b'Fictional test CV'})
+        assert access.restore(page)=={'attempted':0,'restarted':0,'unavailable':0}
+        if navigate:
+            # A new document at the same URL must not inherit the old permission repair.
+            context.unroute('**/*');context.route('**/*',lambda r:r.fulfill(content_type='text/html',body='<p>Replacement document</p>'))
+            page.reload()
+        if observed_submit:page.evaluate('window.__cyberapplyManualSubmitCount=1')
+        access.approved=set(RECAPTCHA_HOSTS)
+        outcome=access.restore(page) if allow_removed_script else access.restore(page,allow_removed_script=False)
+        if not navigate and not observed_submit and allow_removed_script:
+            page.wait_for_function('document.documentElement.dataset.fixtureWidget==="loaded"',timeout=3000)
+            assert page.locator('#preserved').input_value()=='Fictional saved answer'
+            assert page.locator('input[type=file]').evaluate('e=>e.files[0].name')=='fictional-cv.txt'
+        assert access.restore(page)=={'attempted':0,'restarted':0,'unavailable':0}
+        browser.close()
+    return outcome,served,posts
+
+
+def test_approved_removed_bootstrap_is_restored_once_without_reloading_or_submitting():
+    outcome,served,posts=removed_bootstrap_fixture()
+    assert outcome=={'attempted':1,'restarted':1,'unavailable':0}
+    assert served==['bootstrap'] and not posts
+
+
+def test_removed_bootstrap_is_not_recreated_after_a_submit_or_document_change():
+    for allowed,navigate,observed in [(False,False,False),(True,True,False),(True,False,True)]:
+        outcome,served,posts=removed_bootstrap_fixture(allowed,navigate,observed)
+        assert outcome=={'attempted':1,'restarted':0,'unavailable':1}
+        assert not served and not posts

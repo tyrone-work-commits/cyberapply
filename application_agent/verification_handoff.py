@@ -71,7 +71,7 @@ class BrowserHandoff:
                         if kind=='recaptcha':
                             self.recaptcha.approved.update(h['approvedHosts']);self.recaptcha.pending.difference_update(self.recaptcha.approved)
                         self.window(context,page,'normal')
-                        if kind=='recaptcha':self.recaptcha.restore(page)
+                        if kind=='recaptcha':self.recaptcha.restore(page,allow_removed_script=phase=='before_submit')
                     except Exception:event('failed',code='window_unavailable');ended=True;return False
                     h=event('opened');opened=True
                 if h['state']=='resuming' and opened:
