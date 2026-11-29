@@ -3,14 +3,25 @@ import {createElement} from 'react';import {renderToStaticMarkup} from 'react-do
 const dir='.sites-runtime/application-answer-prefill-tests';await mkdir(dir,{recursive:true});
 for(const name of ['verification-question','application-answer-prefill','application-form-questions','application-question-choices','employer-questions','employer-location-choices','candidate-facts','expected-salary'])await writeFile(`${dir}/${name}.mjs`,ts.transpileModule(await readFile(`lib/${name}.ts`,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replace(/from '(\.\/[^']+)'/g,"from '$1.mjs'"));
 const component=ts.transpileModule((await readFile('app/application-question-answers.tsx','utf8')).replace("import './application-question-attention.css';",''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText.replace(/from ['"]@\/lib\/([^'"]+)['"]/g,"from './$1.mjs'");await writeFile(`${dir}/application-question-answers.mjs`,component.replace(/from '(\.\/[^']+)'/g,(_,name)=>"from '"+name+(name.endsWith('.mjs')?'':'.mjs')+"'"));
-const child=ts.transpileModule(await readFile('app/application-verification-handoff.tsx','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;await writeFile(`${dir}/application-verification-handoff.mjs`,child);
+for(const name of ['application-verification-handoff','employer-multi-select']){const child=ts.transpileModule((await readFile(`app/${name}.tsx`,'utf8')).replace(/import '\.\/[^']+\.css';/g,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;await writeFile(`${dir}/${name}.mjs`,child);}
 const {applicationAnswerPrefill:prefill,offeredAnswer}=await import('../'+dir+'/application-answer-prefill.mjs');
 const {ApplicationQuestionAnswers}=await import('../'+dir+'/application-question-answers.mjs');
+const {applicationQuestionChoices:applicationQuestionChoicesForTest}=await import('../'+dir+'/application-question-choices.mjs');
 const cv='Fictional Tester\nfictional@example.test\nLinkedIn: https://www.linkedin.com/in/fictional-tester\nEXPERIENCE\nConfigured Docker containers and used GitHub for version control.';
 const app=(extra={})=>({id:'fixture',jobId:'job',status:'needs_attention',at:'2026-11-13T12:00:00Z',sourceUrl:'https://employer.example/job',cvSha256:'chosen-cv',candidate:{resumeText:cv},report:{},...extra});
 const entry=(question,extra={})=>({question,field_type:'select',...extra});
 const choices=options=>({isDropdown:true,options});
 const memory=(extra={})=>({id:'answer',question:'Preferred shift?',fieldType:'select',answer:'Night',status:'answered',source:'user',options:['Day','Night'],updatedAt:'2026-11-13T12:00:00Z',jobId:'other',jobSpecific:false,reusePolicy:'exact_question',...extra});
+
+test('long selected options render intact and omitted choices have an accurate warning',async()=>{
+ const q='Preferred team?',prefix='Complete employer-provided option details. '.repeat(65),options=[prefix+'First',prefix+'Second'];
+ const request=app({report:{questions:[{question:q,field_type:'select',options,optionsTruncated:true}]},confirmedAnswers:[{question:q,value:options[1]}]});
+ const html=renderToStaticMarkup(createElement(ApplicationQuestionAnswers,{application:request,employerQuestions:[],busy:false,onSave:async()=>true,onRefreshChoices:async()=>''}));
+ assert.ok(html.includes('value="'+options[1]+'" selected=""'));assert.ok(html.includes(options[0]));
+ assert.match(html,/choices shown keep their complete text/);assert.doesNotMatch(html,/First 100 captured/);
+ const css=await Promise.all(['globals.css','application-controls.css','application-question-attention.css','employer-multi-select.css'].map(name=>readFile('app/'+name,'utf8')));
+ await writeFile('.sites-runtime/long-choice-layout.html','<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+css.join('\n')+'</style><main class="shell"><section class="panel">'+html+'</section></main>');
+});
 
 test('recorded dropdown answers appear selected; last inspection wins and No is retained',()=>{
  const request=app({report:{answers:[{question:'Preferred shift?',value:'Day'},{question:'Preferred shift?*',value:'Night'}]}});
@@ -110,7 +121,8 @@ test('checkbox consent from another application is not preselected; explicit ans
 test('other multi-select controls retain every employer option and previously saved selections',()=>{
  const q='Preferred travel schedules?',options=['No Travel','0-25%','25-50%','50%+'];const request=app({report:{questions:[{question:q,field_type:'combobox',multiple:true,options}]},confirmedAnswers:[{question:q,value:'["0-25%","25-50%"]'}]});
  const html=renderToStaticMarkup(createElement(ApplicationQuestionAnswers,{application:request,employerQuestions:[],busy:false,onSave:async()=>true,onRefreshChoices:async()=>''}));
- assert.match(html,/<select[^>]*multiple=""/);for(const option of options)assert.ok(html.includes('>'+option+'</option>'));assert.match(html,/<option value="0-25%" selected="">/);assert.match(html,/<option value="25-50%" selected="">/);assert.doesNotMatch(html,/<textarea/);
+ assert.match(html,/class="employer-multi-trigger"[^>]*aria-expanded="false"/);assert.match(html,/2 selected/);assert.match(html,/Selected: 0-25%; 25-50%/);assert.doesNotMatch(html,/<textarea/);
+ const {options:captured}=applicationQuestionChoicesForTest(request,{question:q});assert.deepEqual(captured,options);
  assert.equal(prefill(app(),{question:q,field_type:'combobox'},{isDropdown:true,multiple:true,options},[memory({question:q,answer:'["0-25%","25-50%"]',multiple:true})]).value,'["0-25%","25-50%"]');
 });
 

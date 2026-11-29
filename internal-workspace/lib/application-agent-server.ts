@@ -8,7 +8,7 @@ import {applicationLiveState} from './application-live-state';
 import {desktopNotices} from './desktop-notices';
 import {manualSession,manualDisplaySession,closedBeforeSubmit,recoverManualSubmission,restoreLostManualSubmission,restoreOwnerConfirmedUnsent,manualCommand,recordManualProcessingError,retryClosedSubmissionError} from './manual-submission';
 import {claimLocationCapture,completeLocationCapture,queueMissingLocationChoices} from './application-choice-capture';
-import {locationCapture,employerChoiceLimit} from './employer-location-choices';
+import {locationCapture,employerChoiceLimit,MAX_EMPLOYER_OPTION_LENGTH} from './employer-location-choices';
 import {rememberEmployerQuestions} from './employer-questions';
 import {recordingPrefix,recordingKey,recordingStatusKey,recordingRange,recordingClaimValid,MAX_RECORDING_SIZE} from './application-recordings';
 import {applicationEmployerLink} from './application-employer-link';
@@ -347,7 +347,7 @@ export async function result(request:Request){try{
 // Metadata-only overflow delivery while the exact original claim is still active.
 // It never queues, submits, authorizes a form or changes an application outcome.
 export async function learnQuestions(request:Request){try{
- const user=await worker(request),parsed=claimBody.extend({questions:z.array(z.object({question:z.string().trim().min(1).max(4000),field_type:z.string().max(50),options:z.array(z.string().max(200)).max(400).optional(),optionsTruncated:z.boolean().optional(),multiple:z.boolean().optional(),value:z.string().max(2000).optional(),source:z.enum(['cv','cv_and_job','edit_profile','missing']).optional(),evidence:z.string().max(600).optional()}).strict().superRefine((row,ctx)=>{if((row.options?.length||0)>employerChoiceLimit(row.question))ctx.addIssue({code:'custom',message:'Too many employer choices.'});})).max(100)}).strict().safeParse(await json(request));
+ const user=await worker(request),parsed=claimBody.extend({questions:z.array(z.object({question:z.string().trim().min(1).max(4000),field_type:z.string().max(50),options:z.array(z.string().max(MAX_EMPLOYER_OPTION_LENGTH)).max(400).optional(),optionsTruncated:z.boolean().optional(),multiple:z.boolean().optional(),value:z.string().max(20000).optional(),source:z.enum(['cv','cv_and_job','edit_profile','missing']).optional(),evidence:z.string().max(600).optional()}).strict().superRefine((row,ctx)=>{if((row.options?.length||0)>employerChoiceLimit(row.question))ctx.addIssue({code:'custom',message:'Too many employer choices.'});})).max(100)}).strict().safeParse(await json(request));
  if(!parsed.success)throw new DomainError('Invalid employer question choices. Check the question and catalog limits.');
  const body=parsed.data;
  for(let attempt=0;attempt<3;attempt++){
@@ -538,7 +538,7 @@ export async function locationChoicesClaim(request:Request){try{
  throw new DomainError('Workspace changed. Read-only capture will wait.',409);
 }catch(error){return failure(error);}}
 export async function locationChoicesResult(request:Request){try{
- const user=await worker(request),body=z.object({applicationId:z.string().min(1).max(300),captureId:z.string().uuid(),code:z.enum(['','unavailable','verification','no_results']),questions:z.array(z.object({question:z.string().min(1).max(1000),field_type:z.enum(['combobox','select']),options:z.array(z.string().min(1).max(200)).max(400),optionsTruncated:z.boolean().optional(),lookupQuery:z.string().max(120).optional(),phoneCountry:z.boolean().optional()}).strict()).max(12)}).strict().parse(await json(request));
+ const user=await worker(request),body=z.object({applicationId:z.string().min(1).max(300),captureId:z.string().uuid(),code:z.enum(['','unavailable','verification','no_results']),questions:z.array(z.object({question:z.string().min(1).max(1000),field_type:z.enum(['combobox','select']),options:z.array(z.string().min(1).max(MAX_EMPLOYER_OPTION_LENGTH)).max(400),optionsTruncated:z.boolean().optional(),lookupQuery:z.string().max(120).optional(),phoneCountry:z.boolean().optional()}).strict()).max(12)}).strict().parse(await json(request));
  for(let attempt=0;attempt<3;attempt++){const current=await load(user);stillConnected(current.state,user);const message=completeLocationCapture(current.state,body.applicationId,body.captureId,body.questions,body.code);try{await save(user,current.revision,current.state,'complete_location_choice_capture');return response({recorded:true,message});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}}
  throw new DomainError('Menu metadata was not saved. Application outcome is unchanged.',409);
 }catch(error){return failure(error);}}

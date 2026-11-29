@@ -8,6 +8,7 @@ from .browser import (INSPECT, APPLICATION_HOST_GROUPS, CITY_LOOKUP_HOST, Applic
                       automatic_application_hosts, static_asset_hosts, allowed_static_asset,
                       allowed_city_lookup, validate_public_url, restrict_transports)
 from .combobox import capture_combobox_options
+from .choice_catalog import choice_catalog
 from .journey import greenhouse_source, matching_greenhouse_embed
 
 LOCATION = re.compile(r'^(?:country|(?:location\s*\(?\s*)?city\)?|location)\s*\*?$', re.I)
@@ -88,9 +89,10 @@ def inspect_location_choices(task, *, playwright_factory=None, resolver=socket.g
                     city=bool(re.search(r'\bcity\b|^location\s*\*?$',field['label'],re.I)) and not field.get('phoneCountry')
                     if city and query and control.evaluate("e=>e.tagName==='INPUT'&&!e.readOnly"):
                         control.fill(query,timeout=timeout)
-                    choices=field.get('options') or capture_combobox_options(frame,control,2500,400)
-                    questions.append({'question':field['label'],'field_type':field['type'],'options':choices[:400],
-                                      'optionsTruncated':len(choices)>400,'phoneCountry':bool(field.get('phoneCountry')),
+                    choices=field.get('options') or capture_combobox_options(frame,control,2500,400,field=field)
+                    choices,truncated=choice_catalog(choices,400,field.get('optionsTruncated'))
+                    questions.append({'question':field['label'],'field_type':field['type'],'options':choices,
+                                      'optionsTruncated':truncated,'phoneCountry':bool(field.get('phoneCountry')),
                                       **({'lookupQuery':query} if city and query else {})})
             return {'questions':questions,'code':'' if any(q['options'] for q in questions) else 'no_results'}
     except Exception:

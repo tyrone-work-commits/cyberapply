@@ -4,6 +4,19 @@ for(const name of ['application-form-questions','application-question-choices','
 const {fetchEmployerQuestions,mergeEmployerQuestionChoices,mergeApplicationQuestionChoices}=await import('../'+dir+'/employer-question-options.mjs');const {emptyState}=await import('../'+dir+'/cyber-domain.mjs');
 const job={id:'job',company:'Fixture',source:{provider:'greenhouse',board:'fixture',externalId:'123'}};
 const data={id:123,questions:[{label:'Which best describes you?',fields:[{type:'multi_value_single_select',values:[{label:'I am an AI, bot, or automated program.'},{label:'I am a human.'}]}]},{label:'Resume',fields:[{type:'input_file'},{type:'textarea'}]}]};
+
+test('public feed and stored library preserve complete long distinct options',async()=>{
+ const prefix='Full employer option details. '.repeat(80),options=[prefix+'First',prefix+'Second'];
+ const rows=await fetchEmployerQuestions(job,async()=>Response.json({id:123,questions:[{label:'Preferred team?',fields:[{type:'multi_value_single_select',values:options.map(label=>({label}))}]}]}));
+ assert.deepEqual(rows[0].options,options);assert.equal(rows[0].optionsTruncated,false);
+ const s=emptyState();s.jobs=[job];s.accountProfile={fullName:'Fictional',headline:'',targetRole:'Analyst',completedAt:'now',employerQuestions:[]};s.applications=[{id:'request',jobId:'job',status:'needs_attention',report:{questions:[]}}];
+ mergeApplicationQuestionChoices(s,'request',rows,'now');
+ assert.deepEqual(s.applications[0].report.questions[0].options,options);assert.deepEqual(s.accountProfile.employerQuestions[0].options,options);
+ const oversized=await fetchEmployerQuestions(job,async()=>Response.json({id:123,questions:[{label:'Other team?',fields:[{type:'multi_value_single_select',values:[{label:'x'.repeat(4001)}]}]}]}));
+ mergeApplicationQuestionChoices(s,'request',oversized,'later');
+ assert.equal(s.applications[0].report.questions.find(q=>q.question==='Other team?').optionsTruncated,true);
+ assert.equal(s.accountProfile.employerQuestions.find(q=>q.question==='Other team?').optionsTruncated,true);
+});
 test('large country catalogs survive the public-feed refresh while ordinary choices remain bounded',async()=>{
  const values=Array.from({length:181},(_,i)=>({label:`Offered option ${i}`}));
  const rows=await fetchEmployerQuestions(job,async()=>Response.json({id:123,questions:[{label:'Country',fields:[{type:'multi_value_single_select',values}]},{label:'Preferred shift?',fields:[{type:'multi_value_single_select',values}]}]}));

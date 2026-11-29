@@ -1,4 +1,4 @@
-import {employerChoiceLimit} from './employer-location-choices';
+import {employerChoiceCatalog} from './employer-location-choices';
 import {DomainError,record,type State,type Job} from './cyber-domain';
 import {rememberEmployerQuestions,employerQuestionKey} from './employer-questions';
 import {jsonFeed} from './job-discovery';
@@ -14,8 +14,8 @@ export async function fetchEmployerQuestions(job:Job,fetcher:typeof fetch=fetch)
   // A resume question can offer both a file and text control. Do not learn it as prose.
   if(q.fields.some((f:Record<string,unknown>)=>f?.type==='input_file'))continue;
   for(const field of q.fields.filter((f:Record<string,unknown>)=>['input_text','textarea','multi_value_single_select','multi_value_multi_select'].includes(String(f?.type))).slice(0,5)){
-  const values=Array.isArray(field.values)?field.values:[],limit=employerChoiceLimit(q.label);
-  rows.push({question:q.label.trim().slice(0,4000),field_type:field.name==='phone'?'tel':field.type==='textarea'?'textarea':['multi_value_single_select','multi_value_multi_select'].includes(field.type)?'combobox':'text',multiple:field.type==='multi_value_multi_select',options:values.filter((v:Record<string,unknown>)=>typeof v?.label==='string').map((v:{label:string})=>v.label).slice(0,limit),optionsTruncated:values.length>limit});
+  const values=Array.isArray(field.values)?field.values:[],catalog=employerChoiceCatalog(q.label,values.map((v:Record<string,unknown>)=>v?.label));
+  rows.push({question:q.label.trim().slice(0,4000),field_type:field.name==='phone'?'tel':field.type==='textarea'?'textarea':['multi_value_single_select','multi_value_multi_select'].includes(field.type)?'combobox':'text',multiple:field.type==='multi_value_multi_select',options:catalog.options,optionsTruncated:catalog.truncated});
   }
  }
  return rows.slice(0,100);
@@ -39,13 +39,13 @@ export function mergeApplicationQuestionChoices(state:State,applicationId:string
 
  let refreshed=0,omitted=0;
  for(const row of effectiveRows.slice(0,100)){
-  if(!['select','combobox','checkbox'].includes(String(row.field_type))||!Array.isArray(row.options)||row.field_type!=='checkbox'&&!row.options.length)continue;
-  const options=[...new Set(row.options.filter((v):v is string=>typeof v==='string').map(v=>v.replace(/\s+/g,' ').trim().slice(0,200)).filter(Boolean))].slice(0,employerChoiceLimit(String(row.question||'')));
-  if(!options.length&&row.field_type!=='checkbox')continue;
+  if(!['select','combobox','checkbox'].includes(String(row.field_type))||!Array.isArray(row.options)||row.field_type!=='checkbox'&&!row.options.length&&!row.optionsTruncated)continue;
+  const catalog=employerChoiceCatalog(String(row.question||''),row.options,!!row.optionsTruncated),options=[...new Set(catalog.options)];
+  if(!options.length&&row.field_type!=='checkbox'&&!catalog.truncated)continue;
   const key=employerQuestionKey(String(row.question||''));if(!key)continue;
   const existing=questions.find(q=>employerQuestionKey(String(q.question||''))===key&&q.field_type===row.field_type);
   const renderer=existing?.optionsSource==='browser_form'&&typeof existing.multiple==='boolean'?{multiple:existing.multiple,optionsSource:'browser_form'}:{};
-  const update={...row,options,optionsCheckedAt:at,optionsSource:source,...renderer};
+  const update={...row,options,optionsTruncated:catalog.truncated,optionsCheckedAt:at,optionsSource:source,...renderer};
   if(existing)Object.assign(existing,update);else if(questions.length<200)questions.push(update);else{omitted++;continue;}
   refreshed++;
  }

@@ -4,6 +4,7 @@ import time
 
 from .profile_answers import place_key, profile_field
 from .choice_matching import option_matches
+from .choice_catalog import MAX_OPTION_LENGTH
 
 
 class DropdownAttention(Exception):
@@ -99,7 +100,9 @@ def _options(popup):
         raise DropdownAttention('This dropdown has too many options to match reliably.')
     choices = controls.evaluate_all("""items=>items.map((e,index)=>({index,label:(e.innerText||'').trim(),
       usable:!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[aria-hidden=true],[inert],[aria-disabled=true]')&&!e.matches(':disabled')
-    })).filter(x=>x.usable&&x.label&&x.label.length<=1000).map(x=>[x.index,x.label])""")
+    })).filter(x=>x.usable&&x.label).map(x=>[x.index,x.label.slice(0,4001)])""")
+    if any(len(label.encode('utf-16-le'))//2>MAX_OPTION_LENGTH for _,label in choices):
+        raise DropdownAttention('An employer option is too long to capture intact. Its text was not shortened; review this dropdown yourself.')
     return controls, choices
 
 
@@ -125,12 +128,12 @@ def capture_combobox_options(frame,control,timeout=1500,option_limit=100,field=N
     """Read a linked menu without typing, selecting, or triggering Continue."""
     if (field is None and control.get_attribute('aria-multiselectable')=='true') or control.evaluate("e=>e.tagName==='BUTTON'&&e.type==='submit'"):
         return []
+    labels=[]
     try:
         deadline=time.monotonic()+min(timeout,2500)/1000
         _open_dropdown(control,timeout)
         popup=_popup(frame,control,max(50,int((deadline-time.monotonic())*1000)),allow_multiple=field is not None)
         if field is not None:field['multiple']=popup.get_attribute('aria-multiselectable')=='true'
-        labels=[]
         previous=None
         stable=0
         # React menus can mount the listbox before their options arrive. Scroll
@@ -144,7 +147,7 @@ def capture_combobox_options(frame,control,timeout=1500,option_limit=100,field=N
                 if stable>=1:
                     seen={}
                     for label in current:
-                        label=re.sub(r'\s+',' ',label).strip()[:200]
+                        label=re.sub(r'\s+',' ',label).strip()
                         seen[label]=seen.get(label,0)+1
                         if label and labels.count(label)<seen[label]:labels.append(label)
                     if len(labels)>max(1,min(option_limit,400)):break
@@ -159,7 +162,7 @@ def capture_combobox_options(frame,control,timeout=1500,option_limit=100,field=N
         if field is not None and field.get('multiple'):
             selected_counts={};selected_labels=[]
             for selected in multiselect_chips(control):
-                selected=re.sub(r'\s+',' ',selected).strip()[:200]
+                selected=re.sub(r'\s+',' ',selected).strip()
                 selected_counts[selected]=selected_counts.get(selected,0)+1
                 if selected:
                     selected_labels.append(selected)
@@ -170,6 +173,9 @@ def capture_combobox_options(frame,control,timeout=1500,option_limit=100,field=N
                 remaining=list(labels)
                 for selected in selected_labels:remaining.remove(selected)
                 labels=selected_labels+remaining
+        return labels
+    except DropdownAttention:
+        if field is not None:field['optionsTruncated']=True
         return labels
     except Exception:
         return []

@@ -6,6 +6,7 @@ import time
 from .combobox import capture_combobox_options
 from .profile_answers import profile_field
 from .choice_matching import place_key
+from .choice_catalog import choice_catalog
 
 
 def choice_limit(question):
@@ -34,8 +35,7 @@ def capture_application_choices(frame, control, field, profile, timeout=1500):
         except Exception:
             # A failed lookup remains an ordinary unresolved widget, not a guess.
             choices = []
-    labels = [re.sub(r'\s+', ' ', str(value)).strip()[:200] for value in choices if str(value).strip()]
-    return labels[:limit], bool(field.get('optionsTruncated')) or len(labels) > limit
+    return choice_catalog(choices,limit,field.get('optionsTruncated'))
 
 
 def refresh_missing_choices(frames, controls, fields, report, profile, budget_ms=6000):

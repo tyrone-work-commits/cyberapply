@@ -1,4 +1,4 @@
-import {employerChoiceLimit} from './employer-location-choices';
+import {employerChoiceCatalog} from './employer-location-choices';
 import type {State,ApplicationRequest} from './cyber-domain';
 export type EmployerQuestion={id:string;question:string;fieldType:string;answer:string;source:'cv'|'cv_and_job'|'edit_profile'|'user'|'missing';evidence:string;status:'answered'|'needs_details';jobSpecific:boolean;jobId:string;originRequestId?:string;cvSha256?:string;updatedAt:string;lastUsedAt?:string;options:string[];multiple?:boolean;optionsTruncated?:boolean;optionsCompany?:string;optionsJobId?:string;optionsCheckedAt?:string;jobTitle?:string;company?:string;aiDraft?:boolean;generationNote?:string;reusePolicy?:'exact_question'|'job_only'|'manual_only'};
 export const isAutomationCheck=(question:string,choices:string[]=[])=>[question,...choices].some(text=>/\b(?:are you (?:a |an )?(?:human|robot|bot)|i am (?:a |an )?(?:human|ai|robot|bot|automated program)|(?:verify|confirm|prove) (?:that )?you(?: are|'re) (?:a )?human|captcha)\b/i.test(text));
@@ -50,10 +50,10 @@ export function rememberEmployerQuestions(state:State,request:ApplicationRequest
   if(!question||question.length>4000||/unlabelled field/i.test(question)||['file','password','hidden'].includes(fieldType)||/password|captcha|verification code|security code/i.test(question))continue;
   const scoped=jobBoundAnswer(question)||/why|this role|this position|company|cover.?letter|contribut|motivat/i.test(question);
   const old=bank.find(item=>item.source==='user'&&key(item.question)===key(question)&&answerControlGroup(item.fieldType)===answerControlGroup(fieldType))||bank.find(item=>key(item.question)===key(question)&&answerControlGroup(item.fieldType)===answerControlGroup(fieldType)&&(!scoped||item.jobId===request.jobId));
-  const options=Array.isArray(row.options)?[...new Set(row.options.filter((v):v is string=>typeof v==='string').map(v=>v.replace(/\s+/g,' ').trim()).filter(Boolean))].slice(0,employerChoiceLimit(question)).map(v=>v.slice(0,200)):[];
-  const choiceMetadata=options.length?{options,multiple:row.multiple===true,optionsTruncated:!!row.optionsTruncated,optionsCompany:job?.company,optionsJobId:request.jobId,optionsCheckedAt:at}:{};
+  const catalog=employerChoiceCatalog(question,row.options,!!row.optionsTruncated),options=[...new Set(catalog.options)];
+  const choiceMetadata=options.length||catalog.truncated?{options,multiple:row.multiple===true,optionsTruncated:catalog.truncated,optionsCompany:job?.company,optionsJobId:request.jobId,optionsCheckedAt:at}:{};
   if(old&&(old.source==='user'||metadataOnly)){
-   const reused=answers.some(a=>a.source==='saved_profile'&&key(String(a.question||''))===key(question));if(!options.length&&!reused)continue;
+   const reused=answers.some(a=>a.source==='saved_profile'&&key(String(a.question||''))===key(question));if(!options.length&&!catalog.truncated&&!reused)continue;
    const refreshed={...old,...choiceMetadata,...(reused?{lastUsedAt:at}:{})};
    if(manualAnswerOnly(question,options))refreshed.reusePolicy='manual_only';
    const size=used-bytes(old)+bytes(refreshed);if(size>budget){omitted++;continue;}
@@ -62,7 +62,7 @@ export function rememberEmployerQuestions(state:State,request:ApplicationRequest
   const answer=answers.find(a=>key(String(a.question||''))===key(question));
   const userDuration=experienceDurationQuestion(question);
   const source=!userDuration&&answer&&['cv','cv_and_job','edit_profile'].includes(String(answer.source))?answer.source as EmployerQuestion['source']:'missing';
-  const value=!userDuration&&answer&&typeof answer.value==='string'?answer.value.slice(0,2000):'';
+  const value=!userDuration&&answer&&typeof answer.value==='string'&&answer.value.length<=20000?answer.value:'';
   const item:EmployerQuestion={id:old?.id||crypto.randomUUID(),question,fieldType,answer:value,source,evidence:answer?String(answer.evidence||'').slice(0,600):'Not established by the chosen CV or Account Profile.',status:value?'answered':'needs_details',aiDraft:source==='cv_and_job',jobSpecific:scoped,jobId:request.jobId,jobTitle:job?.title,company:job?.company,originRequestId:request.id,cvSha256:request.cvSha256,updatedAt:at,options:old?.options||[],...choiceMetadata};
   if(manualAnswerOnly(question,item.options))item.reusePolicy='manual_only';
   const size=used-(old?bytes(old):0)+bytes(item)+(!old&&bank.length?1:0);

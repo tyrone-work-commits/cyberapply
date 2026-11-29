@@ -60,7 +60,7 @@ _workspace_posts={'claim','result','questions','manual-submit','handoff','record
 
 def call_site(site, token, path, data=None, binary=False, site_access_token=None, timeout=40):
     from urllib.request import build_opener
-    req = Request(site + path, data=json.dumps(data).encode() if data is not None else None,
+    req = Request(site + path, data=json.dumps(data,ensure_ascii=False).encode() if data is not None else None,
                   headers={"Authorization":"Bearer " + token, "Content-Type":"application/json", "Accept":"application/octet-stream" if binary else "application/json",
                            **({'OAI-Sites-Authorization':'Bearer '+site_access_token} if site_access_token else {})},
                   method="POST" if data is not None else "GET")
@@ -80,6 +80,7 @@ def deliver_questions(site,token,task,report,site_access_token=None):
     Only metadata calls are retried. This never retries an employer or result POST.
     """
     from .form_choices import choice_limit
+    from .choice_catalog import choice_catalog
     answers={str(row.get('question','')).strip().casefold():row for row in report.get('answers',[]) if isinstance(row,dict)}
     rows=[]
     for question in report.get('questions',[]):
@@ -87,10 +88,14 @@ def deliver_questions(site,token,task,report,site_access_token=None):
         label=str(question.get('question','')).strip();kind=str(question.get('field_type','text'))
         if not label or len(label)>4000 or kind in {'file','password','hidden'} or re.search(r'password|captcha|verification code|security code|unlabelled field',label,re.I):continue
         limit=choice_limit(label)
-        row={'question':label,'field_type':kind[:50],**({'multiple':True} if question.get('multiple') else {}),'options':[str(v)[:200] for v in question.get('options',[])[:limit]],'optionsTruncated':bool(question.get('optionsTruncated')) or len(question.get('options',[]))>limit}
+        options,truncated=choice_catalog(question.get('options') or [],limit,question.get('optionsTruncated'))
+        row={'question':label,'field_type':kind[:50],**({'multiple':True} if question.get('multiple') else {}),'options':options,'optionsTruncated':truncated}
         answer=answers.get(label.casefold(),{})
         if answer.get('source') in {'cv','cv_and_job','edit_profile'} and isinstance(answer.get('value'),str):
-            row.update(value=answer['value'][:2000],source=answer['source'],evidence=str(answer.get('evidence',''))[:600])
+            if len(answer['value'].encode('utf-16-le'))//2<=20000:
+                row.update(value=answer['value'],source=answer['source'],evidence=str(answer.get('evidence',''))[:600])
+        while row['options'] and len(json.dumps(row,ensure_ascii=False).encode('utf-16-le'))//2>60000:
+            row['options'].pop();row['optionsTruncated']=True
         rows.append(row)
     batches=[];batch=[]
     for row in rows:

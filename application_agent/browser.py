@@ -16,6 +16,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit, parse_qsl
 from .combobox import DropdownAttention, select_combobox, selected_display, has_unreviewed_selection
 from .form_choices import capture_application_choices, choice_limit
+from .choice_catalog import choice_catalog
 from .recovery import FormRecovery, RecoveryStopped, TransientFormError
 from .uploads import GreenhouseUploads, UploadRejected, UPLOAD_HOST
 from .journey import Journey, greenhouse_source, matching_greenhouse_embed
@@ -577,8 +578,8 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                     label=str(observed.get('label','')).strip();kind=str(observed.get('type','text'))
                     if not label or kind in {'file','hidden','password'} or re.search(r'password|captcha|verification code|security code|unlabelled field',label,re.I):continue
                     limit=choice_limit(label)
-                    choices=(observed.get('options') or [])[:limit]
-                    observed['optionsTruncated']=bool(observed.get('optionsTruncated')) or len(observed.get('options') or [])>limit
+                    choices,truncated=choice_catalog(observed.get('options') or [],limit,observed.get('optionsTruncated'))
+                    observed.update(options=choices,optionsTruncated=truncated)
                     if (label,kind) not in known:
                         questions.append({'question':label,'field_type':kind,'options':choices,**({'multiple':observed['multiple']} if isinstance(observed.get('multiple'),bool) else {}),'optionsSource':'browser_form','optionsTruncated':bool(observed.get('optionsTruncated')),**({'checkboxLabel':observed.get('optionLabel','')} if kind=='checkbox' else {})});known.add((label,kind))
                     elif choices:

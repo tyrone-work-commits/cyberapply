@@ -2,8 +2,22 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import ts
 const dir='.sites-runtime/application-choice-tests';await mkdir(dir,{recursive:true});
 for(const name of ['application-form-questions','employer-location-choices','application-question-choices','employer-questions'])await writeFile(`${dir}/${name}.mjs`,ts.transpileModule(await readFile(`lib/${name}.ts`,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replace(/from '(\.\/[^']+)'/g,"from '$1.mjs'"));
 const {applicationQuestionChoices}=await import('../'+dir+'/application-question-choices.mjs');
+const {employerChoiceCatalog}=await import('../'+dir+'/employer-location-choices.mjs');
 const entry={question:'Which shift?*',field_type:'combobox'},app={jobId:'job',report:{questions:[]},result:{at:'2026-11-02T10:00:00Z'}};
 const memory=(extra={})=>({question:'Which shift?',fieldType:'combobox',jobId:'job',options:['Day','Night'],...extra});
+
+test('long choices with identical prefixes stay distinct through the Applications catalog',()=>{
+ const prefix='Employer-provided details. '.repeat(50),options=[prefix+'First choice',prefix+'Second choice'];
+ const result=applicationQuestionChoices(app,{...entry,options});
+ assert.deepEqual(result.options,options);assert.equal(result.truncated,false);
+});
+test('length, Unicode and catalog bounds omit whole options with a visible truncation flag',()=>{
+ assert.deepEqual(employerChoiceCatalog('Shift',['x'.repeat(4001),'Whole']),{options:['Whole'],truncated:true});
+ assert.deepEqual(employerChoiceCatalog('Shift',['🙂'.repeat(2001),'Whole']),{options:['Whole'],truncated:true});
+ const offered=Array.from({length:10},(_,i)=>String(i)+'x'.repeat(3900)),result=employerChoiceCatalog('Shift',offered);
+ assert.equal(result.truncated,true);assert.ok(result.options.length>0);assert.ok(result.options.every(v=>offered.includes(v)));
+ assert.equal(applicationQuestionChoices(app,{...entry,options:['x'.repeat(4001)]}).truncated,true);
+});
 
 test('an original dropdown uses its recorded options, while prose remains a text control',()=>{
  const report={...app,report:{questions:[{question:'Which shift?',field_type:'combobox',options:['Early','Late']}]}};
