@@ -26,19 +26,37 @@ export async function privateVideoContext(user:Identity,id:string,library=false,
  if(!item&&!row){const existing=await files().list({prefix:recordingPrefix(user.userId,id),limit:1});if(!existing.objects.length)throw new DomainError('No owned private video was found.',404);}
  return {current,item,row,claimId:item?(item.claim?.id||null):(row?.last_claim||null),status:item?.status||'archived',updatedAt:item?.result?.at||row?.updated_at||item?.at||new Date(0).toISOString(),employer:{title:row?.title||job?.title||'Job title unavailable',company:row?.company||job?.company||'Employer unavailable',url:item?applicationEmployerLink(item,job):null}};
 }
+/** Recover a replaced media claim from server-owned saved history, never caller data. */
+async function historicalMediaClaim(user:Identity,item:ApplicationRequest,claimId:string){
+ const since=new Date(Date.now()-30*86400000).toISOString();
+ // Bound history inspection, and require the same owner, request and vacancy.
+ // Existing application/video deletion checks run before and after upload.
+ const row=await db().prepare(`WITH recent AS (
+  SELECT revision,payload FROM cyber_revisions WHERE owner_id=? AND created_at>=? ORDER BY revision DESC LIMIT 2000
+ ) SELECT json_extract(application.value,'$.claim') AS claim FROM recent,
+ json_each(recent.payload,'$.applications') AS application
+ WHERE json_extract(application.value,'$.id')=? AND json_extract(application.value,'$.jobId')=?
+ AND json_extract(application.value,'$.agentVersion')=2 AND json_extract(application.value,'$.claim.id')=?
+ ORDER BY recent.revision DESC LIMIT 1`).bind(user.userId,since,item.id,item.jobId,claimId).first<{claim:string}>();
+ if(!row)return null;
+ try{
+  const claim=JSON.parse(row.claim) as {id?:string;at?:string};
+  return retainedRecordingClaim({},claimId,{claimId:claim.id,startedAt:claim.at});
+ }catch{return null;}
+}
 /** Media-only continuation can finish uploading after record deletion, for the original claim only. */
 export async function privateVideoWorkerItem(user:Identity,id:string,loaded:Snapshot,mediaClaimId?:string){
  await assertPrivateVideoAvailable(user.userId,id);
  const item=[...(loaded.state.applications||[]),...(loaded.state.applicationArchive?.applications||[])].find(a=>a.id===id&&a.agentVersion===2);
  if(item){
   if(!mediaClaimId||recordingClaimValid(item,mediaClaimId))return item;
-  // Only already-owned footage or a saved retry history can admit an older
+  // Only already-owned footage or server-saved application history admits older
   // media stream. No new form authorization, application state or CV access.
   const prefix=recordingPrefix(user.userId,id)+mediaClaimId;
   const options={prefix,limit:2,include:['customMetadata']};
   const page=await files().list(options);
   const stored=page.objects.find(object=>object.key.startsWith(prefix)&&/^(?:-part-\d{3,16})?\.mp4$/.test(object.key.slice(prefix.length))&&object.customMetadata?.claimId===mediaClaimId);
-  const claim=retainedRecordingClaim(item,mediaClaimId,stored?.customMetadata);
+  const claim=retainedRecordingClaim(item,mediaClaimId,stored?.customMetadata)||await historicalMediaClaim(user,item,mediaClaimId);
   if(!claim)throw new DomainError('This recording is not linked to an owned saved application attempt.',409);
   return {...item,status:'archived' as const,claim};
  }
