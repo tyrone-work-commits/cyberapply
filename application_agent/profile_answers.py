@@ -61,7 +61,9 @@ def profile_field(question):
         countries=[key for key,pattern in {'uk':r'\b(?:uk|u\.k\.?|united kingdom|great britain)\b','usa':r'\b(?:usa|u\.s\.?a?\.?|united states(?: of america)?)\b|\b(?:in|for|within|the) us\b','canada':r'\bcanada\b','ireland':r'\b(?:ireland|republic of ireland)\b'}.items() if re.search(pattern,text)]
         if 'usa' not in countries and re.search(r'\bUS\b',question):countries.append('usa')
         if re.search(r'\bnorthern ireland\b',text):return 'eligibilityReview'
-        if not countries:return None
+        if not countries:
+            if visa and not rights and re.search(r'\b(?:need|require)\w*\b',text) and re.search(r'\bcountry (?:in which|where) you (?:are )?applying\b',text) and not re.search(r'\b(?:not|without|citizen|citizenship|permanent resident|why|explain|describe|unless|except|agree|consent|acknowledge|certify|confirm|accept|terms|privacy)\b',text):return 'jobVisaRequired'
+            return None
         if visa and not re.search(r'\b(?:need|requir)\w*\b',text):return 'eligibilityReview'
         if rights and not visa and set(countries)=={'uk','ireland'}:
             country=r'(?:the )?(?:uk|u\.k\.?|united kingdom|great britain|(?:republic of )?ireland)'
@@ -98,6 +100,16 @@ def saved_profile_answer(payload,question,field):
     key='phoneCountry' if field.get('phoneCountry') is True else profile_field(question)
     profile=payload.get('applicantProfile')
     profile=profile if isinstance(profile,dict) else {}
+    if key=='jobVisaRequired':
+        # Only an explicit, single-country location. Never infer the job's
+        # country from applicant residence, phone, title, description or URL.
+        location=(payload.get('job') or {}).get('location','')
+        country=place_key(re.sub(r'\b(?:remote|hybrid|on[- ]?site)\b','',location,flags=re.I).strip(' ,–—-()')) if isinstance(location,str) and len(location)<=160 else ''
+        if country not in {'usa','uk','canada','ireland'}:return None,'','The vacancy does not specify one supported country. Confirm the sponsorship answer for this role; no country or visa requirement was assumed.'
+        key=country+'VisaRequired'
+        value=profile.get(key)
+        if not isinstance(value,bool):return None,'',f'Choose Yes or No for {key} in Edit Profile. No sponsorship answer was inferred.'
+        return ('Yes' if value else 'No'),f'Edit Profile — {key}: {"Yes" if value else "No"}; explicit vacancy location: {location}. No work authorization inferred.',''
     if key in {'firstName','middleName','lastName'}:
         parts=str(profile.get('fullName') or '').split()
         if not parts:return None,'','Add fullName in Edit Profile before applying.'

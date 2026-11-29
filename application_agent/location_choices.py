@@ -74,6 +74,22 @@ def inspect_location_choices(task, *, playwright_factory=None, resolver=socket.g
                         page.goto(embeds[0],wait_until='domcontentloaded',timeout=timeout*2);page.wait_for_timeout(700);break
                     page.wait_for_timeout(250)
             questions=[]
+            def read_field(frame,field):
+                control=frame.locator(f'[data-cyberapply-field="{field["id"]}"]')
+                # Phone widgets can replace their input during initialization.
+                # Its stable unique ID remains valid across that render.
+                control_id=control.get_attribute('id')
+                if control_id and re.fullmatch(r'[\w.:-]{1,200}',control_id):
+                    stable=frame.locator(f'[id="{control_id}"]')
+                    if stable.count()==1:control=stable
+                city=bool(re.search(r'\bcity\b|^location\s*\*?$',field['label'],re.I)) and not field.get('phoneCountry')
+                if city and query and control.evaluate("e=>e.tagName==='INPUT'&&!e.readOnly"):
+                    control.fill(query,timeout=timeout)
+                choices=field.get('options') or capture_combobox_options(frame,control,2500,400,field=field)
+                choices,truncated=choice_catalog(choices,400,field.get('optionsTruncated'))
+                return {'question':field['label'],'field_type':field['type'],'options':choices,
+                        'optionsTruncated':truncated,'phoneCountry':bool(field.get('phoneCountry')),
+                        **({'lookupQuery':query} if city and query else {})}
             for frame in page.frames:
                 address=urlsplit(frame.url)
                 if (address.hostname or '').lower() not in APPLICATION_HOST_GROUPS[0]:continue
@@ -82,18 +98,22 @@ def inspect_location_choices(task, *, playwright_factory=None, resolver=socket.g
                 try:frame.locator('[role="combobox"],select').first.wait_for(state='visible',timeout=min(timeout,7000))
                 except Exception:continue
                 fields=frame.evaluate(INSPECT)
+                empty=[]
                 for field in fields:
                     if len(questions)>=12:break
                     if field['type'] not in {'select','combobox'} or not LOCATION.fullmatch(field['label']):continue
-                    control=frame.locator(f'[data-cyberapply-field="{field["id"]}"]')
-                    city=bool(re.search(r'\bcity\b|^location\s*\*?$',field['label'],re.I)) and not field.get('phoneCountry')
-                    if city and query and control.evaluate("e=>e.tagName==='INPUT'&&!e.readOnly"):
-                        control.fill(query,timeout=timeout)
-                    choices=field.get('options') or capture_combobox_options(frame,control,2500,400,field=field)
-                    choices,truncated=choice_catalog(choices,400,field.get('optionsTruncated'))
-                    questions.append({'question':field['label'],'field_type':field['type'],'options':choices,
-                                      'optionsTruncated':truncated,'phoneCountry':bool(field.get('phoneCountry')),
-                                      **({'lookupQuery':query} if city and query else {})})
+                    row=read_field(frame,field);questions.append(row)
+                    if not row['options']:empty.append(row)
+                # One bounded re-inspection for controls that initialized/replaced
+                # themselves during the first read. Never replay a form action.
+                if empty:
+                    frame.wait_for_timeout(200)
+                    current=frame.evaluate(INSPECT)
+                    for row in empty:
+                        matches=[f for f in current if f['type']==row['field_type'] and f['label'].strip().rstrip('*').strip().casefold()==row['question'].strip().rstrip('*').strip().casefold()]
+                        if len(matches)==1:
+                            retry=read_field(frame,matches[0])
+                            if retry['options']:row.update(retry)
             return {'questions':questions,'code':'' if any(q['options'] for q in questions) else 'no_results'}
     except Exception:
         return {'questions':[],'code':'unavailable'}

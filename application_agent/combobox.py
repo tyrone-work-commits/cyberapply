@@ -181,7 +181,7 @@ def capture_combobox_options(frame,control,timeout=1500,option_limit=100,field=N
         return []
     finally:
         try:
-            if control.get_attribute('aria-expanded')=='true':control.press('Escape',timeout=timeout)
+            if control.count()==1 and control.get_attribute('aria-expanded')=='true':control.press('Escape',timeout=timeout)
         except Exception:pass
 
 

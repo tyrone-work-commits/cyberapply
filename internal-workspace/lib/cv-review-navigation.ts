@@ -9,7 +9,7 @@ export function cvReviewHref(_tool:CvReviewTool='files',_id?:string){
 
 export function cvReviewDestination(params:URLSearchParams):Destination|null{
  const view=params.get('view')||'';
- if(view!=='workspace'&&!['scan','optimize','linkedin'].some(tool=>view===tool||view.startsWith(tool+':')))return null;
+ if(view!=='workspace'&&!['scan','scans','optimize','linkedin','builder','cover-letters'].some(tool=>view===tool||view.startsWith(tool+':')))return null;
  // Do not carry retired report IDs or creation context into CV files.
  return {tool:'files',id:undefined,href:cvReviewHref()};
 }

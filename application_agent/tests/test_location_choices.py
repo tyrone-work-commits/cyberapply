@@ -27,6 +27,12 @@ def test_read_only_city_lookup_captures_offered_suggestions_without_selecting():
     assert result['questions'][0]['lookupQuery']=='Dallas'
 
 
+def test_replaced_country_input_is_read_through_its_stable_id():
+    html=dropdowns([{'label':'Country','options':['First','Last']}],"""const c=document.getElementById('combo0');c.addEventListener('click',()=>{c.replaceWith(c.cloneNode(true));},{once:true});""")
+    result,posts=read(html)
+    assert not posts and result['questions'][0]['options']==['First','Last']
+
+
 def test_wrong_vacancy_and_invalid_queries_never_learn_options():
     result,posts=read(dropdowns([{'label':'Country','options':['Wrong']}]),{**TASK,'job':{**TASK['job'],'url':'https://job-boards.greenhouse.io/other/jobs/456'}})
     assert not posts and not result['questions']

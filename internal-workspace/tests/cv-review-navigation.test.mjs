@@ -26,7 +26,8 @@ test('retired tool links discard creation and saved-report context',()=>{
 test('CV files stay the default without intercepting unrelated workspace views',()=>{
  assert.equal(cvReviewHref(),'/workspace?view=workspace');
  assert.equal(route('view=workspace&tool=unrecognized').tool,'files');
- for(const view of ['explore','applications','scans','builder','builder:saved','cover-letters','cover-letters:saved'])assert.equal(route('view='+view),null);
+ for(const view of ['explore','applications','companies','help'])assert.equal(route('view='+view),null);
+ for(const view of ['scans','builder','builder:saved','cover-letters','cover-letters:saved'])assert.equal(route('view='+view).tool,'files');
 });
 
 test('retired LinkedIn optimizer links continue to return to CV files',()=>{

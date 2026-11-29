@@ -2,3 +2,8 @@
 .cv-review-tools>*{min-width:0}
 .cv-review-sections{padding-bottom:18px;border-bottom:1px solid var(--line)}
 .cv-review-sections h2{margin:0}
+.cv-review-tools .cv-file-actions{flex-wrap:wrap;align-items:center;justify-content:flex-start}
+.cv-review-tools .cv-file-actions>.icon-tip{flex:0 0 auto}
+.cv-review-tools .cv-file-choose{max-width:100%;white-space:normal}
+.cv-review-tools .cv-file-more>summary{cursor:pointer}
+.cv-review-tools .cv-file-more>button{display:block;min-height:36px}

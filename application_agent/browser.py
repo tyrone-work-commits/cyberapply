@@ -593,6 +593,7 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                 form_interaction = True
                 handled_confirmed = set()
                 expected_values = {}
+                field_identities = {}
                 attachment_hashes = {}
                 def exact_confirmed(field, answer):
                     from .multiselect import parse_multiple
@@ -634,6 +635,7 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                         kind, label = field["type"], field["label"].lower()
                         answer = answers.get(field["id"])
                         identity=control.evaluate(CONTROL_IDENTITY)
+                        field_identities[field['id']]=identity
                         if field['id'] in verification_ids:
                             proof=human_proofs.get(identity)
                             if proof and manual_value(field,control)==proof:
@@ -807,6 +809,23 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                 # Refresh metadata before returning a pause; no answers are replayed.
                 from .form_choices import refresh_missing_choices
                 refresh_missing_choices(frames,controls,fields,report,payload.get('applicantProfile') or {})
+                # A phone-country menu may initialize after its phone input.
+                # Fill only this previously unresolved control, once real
+                # choices exist. Never replay a filled answer, upload or step.
+                for field in fields:
+                    if not field.get('phoneCountry') or field['id'] in expected_values or not field.get('options') or not any(item.get('field_id')==field['id'] for item in unresolved):continue
+                    from .profile_answers import saved_profile_answer
+                    value,proof,_=saved_profile_answer(payload,field['label'],field)
+                    if value is None or field['options'].count(value)!=1:continue
+                    control=controls[field['id']];frame=frames[int(field['id'].split(':',1)[0])]
+                    def choose_late_phone_country():
+                        if control.count()!=1 or control.evaluate(CONTROL_IDENTITY)!=field_identities.get(field['id']):raise ApplicationAttention('The phone-country question changed. No old selection was replayed.')
+                        return select_combobox(frame,control,{**field,'phoneCountry':False},value,payload.get('applicantProfile') or {},min(timeout,3000))
+                    try:
+                        selected=recovery.run('select_labelled_dropdown',choose_late_phone_country,field['id'])
+                        expected_values[field['id']]=('combobox',selected);handled_confirmed.add(field['id'])
+                        report['answers'].append({'field_id':field['id'],'question':field['label'],'value':value,'selected_option':selected,'source':'edit_profile','evidence':proof})
+                    except (DropdownAttention,RecoveryStopped):pass  # Retain the honest unresolved technical pause.
                 # De-duplicate and ignore planner file omissions once the exact CV was uploaded.
                 if submit:
                     try:uploads.settle(page,timeout)
