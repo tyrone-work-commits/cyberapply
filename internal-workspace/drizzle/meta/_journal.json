@@ -57,6 +57,13 @@
       "when": 1795709774633,
       "tag": "0007_cheerful_tarot",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796050128462,
+      "tag": "0008_workspace_records",
+      "breakpoints": true
     }
   ]
 }

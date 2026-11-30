@@ -1,13 +1,13 @@
 import {enrichJob} from './job-extraction';
 import {readProviderBoard,normalizeProviderJob} from './provider-jobs';
-import { DomainError, liveState, record, safeJobUrl, type Job, type State, type Activity, MAX_WORKSPACE_BYTES } from './cyber-domain';
+import { DomainError, liveState, record, safeJobUrl, type Job, type State, type Activity, MAX_WORKSPACE_CONTENT_BYTES } from './cyber-domain';
 import { boardKey, boardUrl, cybersecurityRole, matchesSearch, searchSchema, type EmployerBoard, type JobSearch, type BoardReport, type DiscoveryReport } from './job-catalog';
 
 const MAX_BYTES=8_000_000, MAX_DESCRIPTION=6500, MAX_NEW=24;
 // Catalogue quota is independent of CVs, answers and application reports. The
 // final workspace row retains its existing UTF-8/D1 safety limit and headroom.
 export const MAX_CATALOGUE_BYTES=1_200_000, MAX_CATALOGUE_JOBS=200;
-const IMPORT_WORKSPACE_BYTES=MAX_WORKSPACE_BYTES-32_000, encoder=new TextEncoder();
+const IMPORT_WORKSPACE_BYTES=MAX_WORKSPACE_CONTENT_BYTES-32_000, encoder=new TextEncoder();
 const jsonBytes=(value:unknown)=>encoder.encode(JSON.stringify(value)).byteLength;
 function sameVacancy(a:Job,b:Job){return a.id===b.id||a.url===b.url||!!(a.applyUrl&&b.applyUrl&&a.applyUrl===b.applyUrl);}
 const skillWords=['SIEM','Splunk','Python','SQL','Linux','AWS','Azure','GCP','Incident response','Threat hunting','Threat intelligence','Malware','Penetration testing','Vulnerability management','IAM','SOC 2','ISO 27001','NIST','Kubernetes','Docker','Terraform','EDR','XDR','SOAR','MITRE ATT&CK','AppSec'];

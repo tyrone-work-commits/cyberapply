@@ -4,7 +4,7 @@ import {enrichJob} from './job-extraction';
 import {configuredSearch} from './job-source-preferences';
 import { env } from 'cloudflare:workers';
 import { getChatGPTUser } from '@/app/chatgpt-auth';
-import { actionSchema, emptyState, liveState, retireLocalAgent, DomainError, reduceAction, record, workspacePayload, type State, type Activity, type Attachment } from './cyber-domain';
+import { actionSchema, emptyState, liveState, retireLocalAgent, DomainError, reduceAction, record, type State, type Activity, type Attachment } from './cyber-domain';
 import { deletionPlan, deletionHistoryExpression, type DeletionScope } from './application-deletion';
 import { extractCandidateFacts } from './candidate-facts';
 import { extractResume } from './resume-extraction';
@@ -12,6 +12,7 @@ import { discover, mergeDiscovery } from './job-discovery';
 import { defaultSearch } from './job-catalog';
 import {fetchEmployerQuestions,mergeEmployerQuestionChoices,mergeApplicationQuestionChoices} from './employer-question-options';
 import { liveSearchCooldown, type SearchCooldown } from './search-cooldown';
+import {migrateWorkspaceRecords,readWorkspaceRecordState,prepareWorkspaceRecordWrite,deleteWorkspaceRecordStatements} from './workspace-record-store';
 
 export type Identity = { userId: string; email: string; displayName: string };
 export type Snapshot = { revision: number; updatedAt: string; state: State; searchCooldown:SearchCooldown };
@@ -28,19 +29,25 @@ export async function identity(request?: Request): Promise<Identity> { const use
 export async function load(user: Identity): Promise<Snapshot> {
   const now = new Date().toISOString();
   await db().prepare('INSERT OR IGNORE INTO cyber_workspaces (owner_id,revision,payload,write_token,updated_at) VALUES (?,0,?,?,?)').bind(user.userId, JSON.stringify(emptyState(user.email)), crypto.randomUUID(), now).run();
-  const row = await db().prepare('SELECT revision,payload,updated_at FROM cyber_workspaces WHERE owner_id=?').bind(user.userId).first<{revision:number;payload:string;updated_at:string}>();
+  let row = await db().prepare('SELECT revision,payload,updated_at FROM cyber_workspaces WHERE owner_id=?').bind(user.userId).first<{revision:number;payload:string;updated_at:string}>();
   if (!row) throw new DomainError('Workspace could not be loaded.', 503);
   const stored=JSON.parse(row.payload);
   if(stored.__deleting===true)throw new DomainError('Your CyberApply account deletion is in progress. Open Account to retry cleanup.',409);
-  const state=retireLocalAgent(stored);state.jobs=state.jobs.map(job=>job.extracted?job:enrichJob(job));
+  row=await migrateWorkspaceRecords(db(),user.userId,row);
+  if(JSON.parse(row.payload).__deleting===true)throw new DomainError('Your CyberApply account deletion is in progress. Open Account to retry cleanup.',409);
+  const state=retireLocalAgent(await readWorkspaceRecordState(db(),user.userId,row.payload));state.jobs=state.jobs.map(job=>job.extracted?job:enrichJob(job));
   return {revision:row.revision, updatedAt:row.updated_at, state, searchCooldown:liveSearchCooldown(state.discovery?.lastSearch.at)};
 }
 export async function save(user: Identity, expected: number, state: State, action: string): Promise<Snapshot> {
   if (!Number.isSafeInteger(expected) || expected < 0) throw new DomainError('A current workspace revision is required.');
   state.jobs=state.jobs.map(job=>job.extracted?job:enrichJob(job));
-  const revision = expected + 1, at = new Date().toISOString(), token = crypto.randomUUID(), payload = workspacePayload(state);
+  const previous=await db().prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=? AND revision=?').bind(user.userId,expected).first<{payload:string}>();
+  if(!previous)throw new DomainError('Your workspace changed. Reload before saving; your previous records are safe.',409);
+  const revision = expected + 1, at = new Date().toISOString(), token = crypto.randomUUID();
+  const {payload,statements}=await prepareWorkspaceRecordWrite(db(),user.userId,state,revision,previous.payload,token,at);
   const results = await db().batch([
     db().prepare("UPDATE cyber_workspaces SET payload=?,revision=?,write_token=?,updated_at=? WHERE owner_id=? AND revision=? AND json_extract(payload,'$.__deleting') IS NULL").bind(payload,revision,token,at,user.userId,expected),
+    ...statements,
     db().prepare('INSERT INTO cyber_revisions (owner_id,revision,payload,action,created_at) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM cyber_workspaces WHERE owner_id=? AND write_token=?)').bind(user.userId,revision,payload,action,at,user.userId,token),
   ]);
   if (results[0].meta.changes !== 1) throw new DomainError('Your workspace changed in another window or tool. Reload before trying again; your previous work is safe.', 409);
@@ -121,12 +128,16 @@ export async function permanentlyDeleteApplications(user:Identity,expected:numbe
  const plan=deletionPlan(current.state,scope,applicationId,deleteCandidateFacts,replacement,applicationIds);
  const at=new Date().toISOString(),revision=expected+1,token=crypto.randomUUID();
  record(plan.state,'permanently_delete_application_records',`Permanently deleted ${plan.ids.length} application records and ${plan.draftIds.length} drafts${plan.legacy?' and retired legacy Candidate Facts reviews':''}.`,'interface',at);
- const payload=workspacePayload(plan.state);
+ const previous=await db().prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=? AND revision=?').bind(user.userId,expected).first<{payload:string}>();
+ if(!previous)throw new DomainError('Your workspace changed. Reload before deleting records.',409);
+ const {payload,statements}=await prepareWorkspaceRecordWrite(db(),user.userId,plan.state,revision,previous.payload,token,at);
  const redaction=deletionHistoryExpression(plan.ids,plan.draftIds,plan.legacy);
  const guard='EXISTS (SELECT 1 FROM cyber_workspaces WHERE owner_id=? AND write_token=?)';
  const results=await db().batch([
   db().prepare("UPDATE cyber_workspaces SET payload=?,revision=?,write_token=?,updated_at=? WHERE owner_id=? AND revision=? AND json_extract(payload,'$.__deleting') IS NULL").bind(payload,revision,token,at,user.userId,expected),
-  db().prepare(`WITH redacted AS (SELECT owner_id,revision,${redaction.expression} AS clean FROM cyber_revisions WHERE owner_id=? AND ${guard}) UPDATE cyber_revisions SET payload=(SELECT CASE WHEN json_array_length(clean,'$.applicationArchive.applications')=0 AND json_array_length(clean,'$.applicationArchive.drafts')=0 THEN json_remove(clean,'$.applicationArchive','$.lastDecision') ELSE json_remove(clean,'$.lastDecision') END FROM redacted WHERE redacted.owner_id=cyber_revisions.owner_id AND redacted.revision=cyber_revisions.revision) WHERE owner_id=? AND ${guard}`).bind(...redaction.params,user.userId,user.userId,token,user.userId,user.userId,token),
+  ...statements,
+  db().prepare(`WITH redacted AS (SELECT owner_id,revision,${redaction.expression} AS clean FROM cyber_revisions WHERE owner_id=? AND ${guard}) UPDATE cyber_revisions SET payload=(SELECT CASE WHEN json_array_length(clean,'$.applicationArchive.applications')=0 AND json_array_length(clean,'$.applicationArchive.drafts')=0 AND NOT EXISTS (SELECT 1 FROM json_each(clean,'$.__workspaceRecords.entries') WHERE json_extract(value,'$.kind') IN ('archived_application','archived_draft')) THEN json_remove(clean,'$.applicationArchive','$.lastDecision') ELSE json_remove(clean,'$.lastDecision') END FROM redacted WHERE redacted.owner_id=cyber_revisions.owner_id AND redacted.revision=cyber_revisions.revision) WHERE owner_id=? AND ${guard}`).bind(...redaction.params,user.userId,user.userId,token,user.userId,user.userId,token),
+  ...deleteWorkspaceRecordStatements(db(),user.userId,token,plan.ids,plan.draftIds,plan.legacy),
   db().prepare(`INSERT INTO cyber_revisions (owner_id,revision,payload,action,created_at) SELECT ?,?,?,?,? WHERE ${guard}`).bind(user.userId,revision,payload,'permanently_delete_application_records',at,user.userId,token),
   db().prepare(`INSERT INTO cyber_private_videos(owner_id,request_id,title,company,last_claim,claim_at,created_at,updated_at,application_deleted) SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.title'),json_extract(value,'$.company'),json_extract(value,'$.claim'),json_extract(value,'$.claimAt'),json_extract(value,'$.at'),?,1 FROM json_each(?) WHERE ${guard} ON CONFLICT(owner_id,request_id) DO UPDATE SET application_deleted=1,last_claim=excluded.last_claim,claim_at=excluded.claim_at,updated_at=excluded.updated_at`).bind(user.userId,at,JSON.stringify([...(current.state.applications||[]),...(current.state.applicationArchive?.applications||[])].filter(item=>item.agentVersion===2&&plan.ids.includes(item.id)).map(item=>({id:item.id,title:current.state.jobs.find(j=>j.id===item.jobId)?.title||'Application video',company:current.state.jobs.find(j=>j.id===item.jobId)?.company||'Employer',claim:item.claim?.id||null,claimAt:item.claim?.at||null,at:item.at}))),user.userId,token),
   db().prepare(`INSERT OR IGNORE INTO cyber_application_media_cleanup (owner_id,request_id,cover_key,created_at) SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.key'),? FROM json_each(?) WHERE ${guard}`).bind(user.userId,at,JSON.stringify([...(current.state.applications||[]),...(current.state.applicationArchive?.applications||[])].filter(item=>plan.ids.includes(item.id)).map(item=>({id:item.id,key:item.coverLetter?.key||null}))),user.userId,token),
@@ -158,7 +169,7 @@ export async function revision(user: Identity, number: number) {
   await ensureAccountActive(user);
   const row = await db().prepare('SELECT revision,payload,action,created_at FROM cyber_revisions WHERE owner_id=? AND revision=?').bind(user.userId,number).first<{revision:number;payload:string;action:string;created_at:string}>();
   if (!row) throw new DomainError('That saved version is not in your workspace.',404);
-  return {revision:row.revision,state:liveState(JSON.parse(row.payload)) as State,action:row.action,at:row.created_at};
+  return {revision:row.revision,state:liveState(await readWorkspaceRecordState(db(),user.userId,row.payload)),action:row.action,at:row.created_at};
 }
 export function files() { if (!env.BUCKET) throw new DomainError('Private file storage is unavailable.',503); return env.BUCKET; }
 async function ensureAccountActive(user:Identity){
@@ -170,7 +181,7 @@ export async function accountStatus(user:Identity){
   if(!row)return {revision:0,deleting:false,files:0,jobs:0,applications:0};
   const stored=JSON.parse(row.payload);
   if(stored.__deleting===true)return {revision:row.revision,deleting:true,files:0,jobs:0,applications:0};
-  const state=liveState(stored);
+  const state=liveState(await readWorkspaceRecordState(db(),user.userId,row.payload));
   return {revision:row.revision,deleting:false,files:state.attachments.length,jobs:state.jobs.length,applications:state.applications?.length||0};
 }
 export async function deleteAccount(user:Identity,expected:number){
@@ -207,6 +218,7 @@ export async function deleteAccount(user:Identity,expected:number){
       db().prepare('DELETE FROM cyber_application_media_cleanup WHERE owner_id=?').bind(user.userId),
       db().prepare('DELETE FROM cyber_private_videos WHERE owner_id=?').bind(user.userId),
       db().prepare('DELETE FROM cyber_receipt_checks WHERE owner_id=?').bind(user.userId),
+      db().prepare('DELETE FROM cyber_workspace_records WHERE owner_id=?').bind(user.userId),
     db().prepare('DELETE FROM cyber_revisions WHERE owner_id=?').bind(user.userId),
       db().prepare("DELETE FROM cyber_workspaces WHERE owner_id=? AND json_extract(payload,'$.__deleting')=1").bind(user.userId),
     ]);

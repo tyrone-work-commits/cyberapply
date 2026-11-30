@@ -5,7 +5,8 @@ import type { JobSource, JobSearch, DiscoveryReport } from './job-catalog';
 import { extractCandidateFacts } from './candidate-facts';
 import { coverLetter } from './cover-letter';
 import { CANDIDATE_FACTS_ENABLED } from './features';
-import {workspaceStorageJson,expandWorkspaceStorage,parseMultipleAnswer,manualAnswerOnly,employerQuestionKey,answerControlGroup,draftEmployerProse,openEndedQuestion,rememberConfirmedEmployerAnswers,type EmployerQuestion} from './employer-questions';
+import {workspaceStorageJson,workspaceStorageParts,MAX_WORKSPACE_CONTENT_BYTES as WORKSPACE_CONTENT_LIMIT,expandWorkspaceStorage,parseMultipleAnswer,manualAnswerOnly,employerQuestionKey,answerControlGroup,draftEmployerProse,openEndedQuestion,rememberConfirmedEmployerAnswers,type EmployerQuestion} from './employer-questions';
+export const MAX_WORKSPACE_CONTENT_BYTES=WORKSPACE_CONTENT_LIMIT;
 
 // Legacy appearance metadata stays in saved records; the UI uses one fixed palette.
 export type Theme = 'paper' | 'midnight' | 'ocean' | 'forest' | 'ember';
@@ -47,11 +48,13 @@ export function applicationMatchScore(text:string,job:Job){if(!text.trim()||!job
 export function applicationPolicyIssue(state:State,job:Job,cvText:string,at:string,automatic=false){const settings=getApplySettings(state);if(automatic&&!settings.autoConsentAt)return 'authorization_required';const score=applicationMatchScore(cvText,job);if(settings.minimumMatch>0&&(score===null||score<settings.minimumMatch))return 'below_minimum_match';return '';}
 
 // D1 caps a string/table row at 2,000,000 bytes. Leave room for row metadata.
-// Check UTF-8 bytes rather than UTF-16 characters, in both optimistic and saved writes.
+// This is a per-record ceiling, not the combined workspace limit.
 export const MAX_WORKSPACE_BYTES = 1_800_000;
 export function workspacePayload(state:State):string {
+  if(new TextEncoder().encode(JSON.stringify(state)).byteLength>MAX_WORKSPACE_CONTENT_BYTES)throw new DomainError('Your workspace storage is full. No new choice was saved. Your saved work is unchanged; storage maintenance is needed before another application can be added.',413);
   const payload=workspaceStorageJson(state);
-  if(new TextEncoder().encode(payload).byteLength>MAX_WORKSPACE_BYTES)throw new DomainError('Your workspace storage is full. No new choice was saved. Your saved work is unchanged; storage maintenance is needed before another application can be added.',413);
+  const {core,records}=workspaceStorageParts(state,payload);
+  if(records.length>4000||[core,...records.map(r=>r.data)].some(row=>new TextEncoder().encode(JSON.stringify(row)).byteLength>MAX_WORKSPACE_BYTES))throw new DomainError('A workspace record is too large. No new choice was saved; your previous records are unchanged.',413);
   return payload;
 }
 

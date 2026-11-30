@@ -5,11 +5,13 @@ import type {State,ApplicationRequest} from './cyber-domain';
 // self-contained duplicate/source material; live state and exports stay expanded.
 // Keep the editable library and application IDs/status/answers as ordinary JSON
 // so owner-scoped SQL deletion and history redaction retain their existing paths.
-const STORAGE_TAG='cyberapply-gzip-v1',MAX_EXPANDED_BYTES=8_000_000;
+const STORAGE_TAG='cyberapply-gzip-v1';
+export const MAX_WORKSPACE_CONTENT_BYTES=8_000_000;
+const MAX_EXPANDED_BYTES=MAX_WORKSPACE_CONTENT_BYTES;
 const jsonBytes=(value:unknown)=>strToU8(JSON.stringify(value)).length;
 function compactValue(value:unknown){
  const text=JSON.stringify(value),bytes=strToU8(text);if(bytes.length<4096)return value;
- const compressed=gzipSync(bytes),data=Array.from(compressed,byte=>String.fromCharCode(byte)).join('');
+ const compressed=gzipSync(bytes,{mtime:0}),data=Array.from(compressed,byte=>String.fromCharCode(byte)).join('');
  const packed={format:STORAGE_TAG,bytes:bytes.length,data:btoa(data)};
  return jsonBytes(packed)<bytes.length?packed:value;
 }
@@ -17,6 +19,19 @@ export function workspaceStorageJson(state:State){
  if(jsonBytes(state)>MAX_EXPANDED_BYTES)throw new Error('Workspace content exceeds its bounded storage capacity. Existing records are unchanged.');
  const application=(item:ApplicationRequest)=>item.applicantProfile?.employerQuestions?{...item,applicantProfile:{...item.applicantProfile,employerQuestions:compactValue(item.applicantProfile.employerQuestions)}}:item;
  return JSON.stringify({...state,jobs:state.jobs.map(job=>({...job,description:compactValue(job.description)})),applications:state.applications?.map(application),...(state.applicationArchive?{applicationArchive:{...state.applicationArchive,applications:state.applicationArchive.applications.map(application)}}:{})});
+}
+export type WorkspaceRecordKind='job'|'application'|'answer'|'draft'|'archived_application'|'archived_draft';
+export type WorkspaceRecordData={kind:WorkspaceRecordKind;id:string;data:Record<string,unknown>};
+/** Split persistence only. UI/domain/runner keep the same expanded state shape. */
+export function workspaceStorageParts(state:State,serialized=workspaceStorageJson(state)){
+ const core=JSON.parse(serialized),records:WorkspaceRecordData[]=[];
+ const take=(kind:WorkspaceRecordKind,items:Record<string,unknown>[]|undefined)=>{for(const data of items||[])records.push({kind,id:String(data.id),data});};
+ take('job',core.jobs);take('application',core.applications);take('draft',core.drafts);take('answer',core.accountProfile?.employerQuestions);
+ take('archived_application',core.applicationArchive?.applications);take('archived_draft',core.applicationArchive?.drafts);
+ core.jobs=[];core.applications=[];core.drafts=[];
+ if(core.accountProfile)core.accountProfile.employerQuestions=[];
+ if(core.applicationArchive){core.applicationArchive.applications=[];core.applicationArchive.drafts=[];}
+ return {core,records};
 }
 /** Decode only known persistence fields. Never treat applicant text as metadata. */
 export function expandWorkspaceStorage<T extends State>(input:T):T{
@@ -68,7 +83,7 @@ export function rememberConfirmedEmployerAnswers(state:State,request:Application
  // Judge the actual persisted representation, not repeated expanded snapshots.
  // The final domain serializer independently enforces D1's 1.8 MB row ceiling.
  const next={...state,accountProfile:{...state.accountProfile,employerQuestions:bank}};
- if(strToU8(workspaceStorageJson(next)).length>1_780_000)return false;
+ if(jsonBytes(next)>MAX_WORKSPACE_CONTENT_BYTES-20_000)return false;
  state.accountProfile.employerQuestions=bank;return true;
 }
 const key=employerQuestionKey;
@@ -79,7 +94,7 @@ export function rememberEmployerQuestions(state:State,request:ApplicationRequest
  const unresolved=(Array.isArray(report.unresolved)?report.unresolved:[]) as Record<string,unknown>[];
  const questions=(Array.isArray(report.questions)?report.questions:[...answers,...unresolved]) as Record<string,unknown>[];
  const bytes=(value:unknown)=>new TextEncoder().encode(JSON.stringify(value)).length;
- const budget=1_650_000-strToU8(workspaceStorageJson(state)).length+bytes(prior);let used=bytes(bank),saved=0,omitted=0;
+ const budget=MAX_WORKSPACE_CONTENT_BYTES-150_000-bytes(state)+bytes(prior);let used=bytes(bank),saved=0,omitted=0;
  const job=state.jobs.find(job=>job.id===request.jobId);
  for(const row of questions){
   const question=String(row.question||'').trim(),fieldType=String(row.field_type||'text');

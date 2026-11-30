@@ -49,5 +49,9 @@ export function deletionHistoryExpression(ids:string[],draftIds:string[],legacy:
  if(legacy)params.push(JSON.stringify(emptyState().profile));
  params.push(JSON.stringify(ids));
  const withQuestions=`json_patch(${expression},CASE WHEN json_type(payload,'$.accountProfile')='object' THEN json_object('accountProfile',json_object('employerQuestions',json((SELECT COALESCE(json_group_array(json(value)),'[]') FROM json_each(payload,'$.accountProfile.employerQuestions') WHERE COALESCE(json_extract(value,'$.originRequestId'),'') NOT IN (SELECT value FROM json_each(?)))))) ELSE json('{}') END)`;
- return {expression:withQuestions,params};
+ // Normalized revisions refer to immutable entity versions. Remove those
+ // references before the explicitly deleted versions are purged in the batch.
+ params.push(JSON.stringify(ids),JSON.stringify(draftIds),JSON.stringify(ids));
+ const normalized=`json_patch(${withQuestions},CASE WHEN json_extract(payload,'$.__workspaceRecords.version')=1 THEN json_object('__workspaceRecords',json_object('version',1,'entries',json((SELECT COALESCE(json_group_array(json(ref.value)),'[]') FROM json_each(payload,'$.__workspaceRecords.entries') ref WHERE NOT ((json_extract(ref.value,'$.kind') IN ('application','archived_application') AND json_extract(ref.value,'$.id') IN (SELECT value FROM json_each(?))) OR (json_extract(ref.value,'$.kind') IN ('draft','archived_draft') AND json_extract(ref.value,'$.id') IN (SELECT value FROM json_each(?))) OR (json_extract(ref.value,'$.kind')='answer' AND EXISTS (SELECT 1 FROM cyber_workspace_records rec WHERE rec.owner_id=cyber_revisions.owner_id AND rec.kind='answer' AND rec.id=json_extract(ref.value,'$.id') AND rec.version=json_extract(ref.value,'$.version') AND json_extract(rec.payload,'$.originRequestId') IN (SELECT value FROM json_each(?))))))))) ELSE json('{}') END)`;
+ return {expression:normalized,params};
 }

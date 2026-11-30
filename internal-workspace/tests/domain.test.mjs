@@ -17,12 +17,13 @@ const listing={type:'add_job',title:'QA SOC Analyst',company:'QA Company',locati
 const ready=()=>act(act(emptyState(),listing),{type:'save_profile',profile});
 const apply=s=>act(s,{type:'decide_job',jobId:s.jobs[0].id,decision:'apply'});
 
-test('workspace serialization leaves D1 headroom and measures UTF-8 bytes',()=>{
+test('workspace serialization leaves D1 headroom per record and measures UTF-8 bytes',async()=>{
  assert.ok(MAX_WORKSPACE_BYTES<2_000_000);
  const state=emptyState();
- const overhead=new TextEncoder().encode(JSON.stringify(state)).byteLength;
+ const {workspaceStorageParts}=await import('../.sites-runtime/tests/employer-questions.mjs');
+ const overhead=new TextEncoder().encode(JSON.stringify(workspaceStorageParts(state).core)).byteLength;
  state.profile.resumeText='x'.repeat(MAX_WORKSPACE_BYTES-overhead);
- assert.equal(new TextEncoder().encode(workspacePayload(state)).byteLength,MAX_WORKSPACE_BYTES);
+ assert.doesNotThrow(()=>workspacePayload(state));assert.equal(new TextEncoder().encode(JSON.stringify(workspaceStorageParts(state).core)).byteLength,MAX_WORKSPACE_BYTES);
  state.profile.resumeText+='x';
  assert.throws(()=>workspacePayload(state),error=>error.status===413&&/No new choice was saved/.test(error.message));
  state.profile.resumeText='é'.repeat(Math.ceil(MAX_WORKSPACE_BYTES/2));
@@ -31,7 +32,7 @@ test('workspace serialization leaves D1 headroom and measures UTF-8 bytes',()=>{
 });
 
 test('storage rejection leaves the original card, requests and CV untouched',()=>{
- const state=ready();state.profile.resumeText='x'.repeat(MAX_WORKSPACE_BYTES-JSON.stringify(state).length-500);
+ const state=ready();state.profile.resumeText='x'.repeat(MAX_WORKSPACE_BYTES);
  const before=structuredClone(state);
  assert.throws(()=>apply(state),error=>error.status===413);
  assert.deepEqual(state,before);

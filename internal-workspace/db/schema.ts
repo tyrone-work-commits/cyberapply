@@ -16,6 +16,12 @@ export const revisions = sqliteTable('cyber_revisions', {
   createdAt: text('created_at').notNull(),
 }, (table) => [primaryKey({columns: [table.ownerId, table.revision]})]);
 
+// Immutable entity versions are shared by current and historical manifests.
+export const workspaceRecords=sqliteTable('cyber_workspace_records',{
+ ownerId:text('owner_id').notNull(),kind:text('kind').notNull(),id:text('id').notNull(),
+ version:text('version').notNull(),payload:text('payload').notNull(),createdAt:text('created_at').notNull(),
+},table=>[primaryKey({columns:[table.ownerId,table.kind,table.id,table.version]})]);
+
 export const agentPresence=sqliteTable('cyber_agent_presence',{
   ownerId:text('owner_id').primaryKey(),
   tokenHash:text('token_hash').notNull(),

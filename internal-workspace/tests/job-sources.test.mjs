@@ -9,7 +9,7 @@ for(const name of ['employer-location-choices','application-form-questions','app
 }
 const {boardFromUrl,searchSchema,defaultSearch,boardKey,matchesSearch,addRecommendedSources,recommendedBoards,MAX_EMPLOYER_BOARDS,broadCybersecurityQuery}=await import('../.sites-runtime/source-tests/job-catalog.mjs');
 const {normalizeJob,discover,mergeDiscovery,fetchBoard,MAX_CATALOGUE_BYTES,MAX_CATALOGUE_JOBS}=await import('../.sites-runtime/source-tests/job-discovery.mjs');
-const {emptyState,reduceAction,workspacePayload,MAX_WORKSPACE_BYTES}=await import('../.sites-runtime/source-tests/cyber-domain.mjs');
+const {emptyState,reduceAction,workspacePayload,MAX_WORKSPACE_BYTES,MAX_WORKSPACE_CONTENT_BYTES}=await import('../.sites-runtime/source-tests/cyber-domain.mjs');
 const at='2026-10-17T17:00:00.000Z';
 const board={provider:'greenhouse',board:'qa',region:'global',company:'Local QA'};
 const search={...defaultSearch,boards:[board]};
@@ -147,14 +147,14 @@ test('catalogue count and UTF-8 size limits remain bounded and explain their act
  assert.equal(size.report.added,0);assert.equal(size.report.omissionReasons.catalogueSize,1);assert.match(size.message,/catalogue size limit/);unchangedPrivateRecords(unicode,size.state);assert.doesNotThrow(()=>workspacePayload(size.state));
 });
 
-test('the real workspace-row safety limit still protects CV and application evidence without partially importing',()=>{
- const state=preservedState(3);state.applications[0].report.notes='';state.applications[0].report.notes='x'.repeat(MAX_WORKSPACE_BYTES-byteSize(state)-15000);const before=structuredClone(state);
+test('the aggregate workspace safety limit still protects CV and application evidence without partially importing',()=>{
+ const state=preservedState(3);for(let i=0;i<6;i++)state.drafts.push({id:'large-draft-'+i,jobId:state.jobs[0].id,text:'x'.repeat(1_300_000)});state.applications[0].report.notes='';state.applications[0].report.notes='x'.repeat(MAX_WORKSPACE_CONTENT_BYTES-byteSize(state)-15000);const before=structuredClone(state);
  const result=mergeDiscovery(state,search,[feed([vacancy(500)],[...state.jobs.map(job=>job.source.externalId),'500'])],at,'interface');
  assert.equal(result.report.added,0);assert.equal(result.report.omissionReasons.workspaceSize,1);assert.match(result.message,/fit safely within workspace storage/);unchangedPrivateRecords(before,result.state);assert.deepEqual(state,before);assert.doesNotThrow(()=>workspacePayload(result.state));
 });
 
 test('all existing-description refreshes are budgeted before admitting a new job',()=>{
- const state=preservedState(20);state.jobs=state.jobs.map(job=>({...job,description:'Old short description'}));state.applications[0].report.notes='';state.applications[0].report.notes='x'.repeat(1660000-byteSize(state));
+ const state=preservedState(20);state.jobs=state.jobs.map(job=>({...job,description:'Old short description'}));for(let i=0;i<6;i++)state.drafts.push({id:'large-draft-'+i,jobId:state.jobs[0].id,text:'x'.repeat(1_250_000)});state.applications[0].report.notes='';state.applications[0].report.notes='x'.repeat(MAX_WORKSPACE_CONTENT_BYTES-140000-byteSize(state));
  const refreshed=state.jobs.map(job=>({...job,description:'Security description. '.repeat(290)})),next=vacancy(500,1000);
  const result=mergeDiscovery(state,search,[feed([next,...refreshed],[...state.jobs.map(job=>job.source.externalId),'500'])],at,'interface');
  assert.equal(result.report.updated,20);assert.equal(result.report.added,0);assert.equal(result.report.omissionReasons.workspaceSize,1);unchangedPrivateRecords(state,result.state);assert.doesNotThrow(()=>workspacePayload(result.state));
