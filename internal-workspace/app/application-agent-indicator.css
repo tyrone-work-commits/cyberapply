@@ -4,4 +4,10 @@
 .agent-applications .application-agent-indicator.online,.agent-applications .application-agent-indicator.working{color:var(--accent);background:var(--accent-soft)}
 .agent-applications .application-agent-indicator.attention{color:#946200;background:#fff5db}
 .application-agent-indicator:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.application-agent-presence{min-width:0;max-width:100%}
+.application-agent-presence-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.agent-applications .application-agent-reconnect{min-height:36px;padding:6px 10px;font-size:.875rem;line-height:1.4;white-space:normal}
+.agent-applications .application-agent-setup-hint{max-width:38ch;margin:8px 0 0;font-size:.875rem;line-height:1.5;color:var(--muted)}
+.application-overview-main:has(.application-agent-reconnect){flex-wrap:wrap}
 @media(max-width:650px){.agent-applications .application-card-statuses{justify-content:flex-start;flex-shrink:1}}
+@media(max-width:650px){.application-agent-presence-actions{justify-content:flex-start}}
