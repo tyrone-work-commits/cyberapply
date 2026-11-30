@@ -127,7 +127,7 @@ export function bulkApplyCandidates(state:State,jobs:Job[]):Job[]{
   return jobs.filter(job=>{if(job.sample||job.saved||job.disposition!=='open'||job.source?.availability==='closed'||blocked.has(job.id)||blocked.has(job.url)||seen.has(job.url))return false;seen.add(job.url);return true;});
 }
 export function cvSnapshot(file:Attachment):SelectedCv{return {fileId:file.id,name:file.name,type:file.type,size:file.size};}
-function invalidateUnsent(state:State){state.applications?.forEach(item=>{if(['queued','needs_action','needs_attention','failed'].includes(item.status)){item.status='needs_action';item.reason='materials_changed';delete item.agentAuthorizedAt;delete item.confirmedAnswers;delete item.answerSave;}});}
+function invalidateUnsent(state:State,retainOriginalCv=false){state.applications?.forEach(item=>{if(retainOriginalCv&&item.agentVersion===2&&item.cv)return;if(['queued','needs_action','needs_attention','failed'].includes(item.status)){item.status='needs_action';item.reason='materials_changed';delete item.agentAuthorizedAt;delete item.confirmedAnswers;delete item.answerSave;}});}
 export function activateCv(state:State,file:Attachment,extracted:{text:string;format:'PDF'|'DOCX'|'TXT';pages?:number;warnings:string[]},at=new Date().toISOString()){
   const facts=extractCandidateFacts(extracted.text);
   state.profile={...state.profile,fullName:facts.fullName||'',email:facts.email||'',skills:facts.skills||[],preferredRoles:facts.preferredRoles||[],githubRepositoryUrl:facts.githubRepositoryUrl||'',linkedInUrl:facts.linkedInUrl||'',portfolioWebsiteUrl:facts.portfolioWebsiteUrl||'',location:facts.location||'',resumeText:extracted.text,reviewed:false};
@@ -135,7 +135,7 @@ export function activateCv(state:State,file:Attachment,extracted:{text:string;fo
   state.resumeReview=analyzeResume(state.profile,at);
   state.resumeReview.source={fileId:file.id,name:file.name,format:extracted.format,pages:extracted.pages,warnings:extracted.warnings};
   saveFileReview(state);
-  invalidateUnsent(state);
+  invalidateUnsent(state,true);
   state.drafts.forEach(draft=>{if(draft.status==='ready'){draft.status='draft';draft.version++;draft.updatedAt=at;}});
   return facts;
 }
@@ -235,7 +235,7 @@ export function reduceAction(before: State, action: Action, source: Activity['so
     state.applicationSettings={mode:action.mode,dailyLimit:null,minimumMatch:action.minimumMatch,...(consent?{autoConsentAt:consent}:{}),tutorialSeen:action.tutorialSeen??previous.tutorialSeen};
     message='Automatic Apply settings saved. Application runs have no daily limit.';
   } else if(action.type==='delete_employer_answer'){
-    const bank=state.accountProfile?.employerQuestions;if(!bank?.some(q=>q.id===action.questionId))throw new DomainError('This saved answer no longer exists.',404);state.accountProfile!.employerQuestions=bank.filter(q=>q.id!==action.questionId);invalidateUnsent(state);message='Saved answer removed from your reusable library. Existing application records remain.';
+    const bank=state.accountProfile?.employerQuestions;if(!bank?.some(q=>q.id===action.questionId))throw new DomainError('This saved answer no longer exists.',404);state.accountProfile!.employerQuestions=bank.filter(q=>q.id!==action.questionId);invalidateUnsent(state,true);message='Saved answer removed from your reusable library. Existing application records remain.';
   } else if (action.type === 'save_profile') {
     if (action.profile.reviewed && (!action.profile.fullName || !action.profile.email || action.profile.resumeText.trim().length < 20)) throw new DomainError('Add your name, email and résumé text before confirming the facts.');
     state.profile = {...state.profile, ...action.profile, skills: unique(action.profile.skills), preferredRoles: unique(action.profile.preferredRoles)};

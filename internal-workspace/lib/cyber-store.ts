@@ -1,4 +1,5 @@
 import {cleanApplicationMedia,type ApplicationCleanupRow} from './application-media-cleanup';
+import {automaticallySynchronizeApplications} from './application-profile-sync';
 import {queueLocationCapture,queueMissingLocationChoices} from './application-choice-capture';
 import {enrichJob} from './job-extraction';
 import {configuredSearch} from './job-source-preferences';
@@ -44,6 +45,7 @@ export async function save(user: Identity, expected: number, state: State, actio
   const previous=await db().prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=? AND revision=?').bind(user.userId,expected).first<{payload:string}>();
   if(!previous)throw new DomainError('Your workspace changed. Reload before saving; your previous records are safe.',409);
   const revision = expected + 1, at = new Date().toISOString(), token = crypto.randomUUID();
+  if(automaticallySynchronizeApplications(state,at))record(state,'automatic_application_profile_sync','Automatically synchronized prepared answers with saved profile/library changes; original CVs and application sessions retained.','interface',at);
   const {payload,statements}=await prepareWorkspaceRecordWrite(db(),user.userId,state,revision,previous.payload,token,at);
   const results = await db().batch([
     db().prepare("UPDATE cyber_workspaces SET payload=?,revision=?,write_token=?,updated_at=? WHERE owner_id=? AND revision=? AND json_extract(payload,'$.__deleting') IS NULL").bind(payload,revision,token,at,user.userId,expected),

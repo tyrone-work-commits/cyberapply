@@ -32,7 +32,7 @@ export function offeredAnswer(value:string,choices:Choice,question:string,profil
  }
  return '';
 }
-function profileValue(question:string,entry:Record<string,unknown>,profile?:AccountProfile|ApplicantProfile):{matched:boolean;value:string}{
+export function profileValue(question:string,entry:Record<string,unknown>,profile?:AccountProfile|ApplicantProfile):{matched:boolean;value:string}{
  const q=employerQuestionKey(question).replace(/[?.]+$/,'').trim();
  const label=q.replace(/^(?:what is |please (?:provide|enter) )/,'').replace(/^(?:(?:your|applicant's|candidate's|current|home|residential|contact|primary|mailing) )+/,'');
  const name=label.replace(/^(?:legal |preferred )/,'').replace(/ \(legal\)$/,'');

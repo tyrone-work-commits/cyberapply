@@ -8,16 +8,18 @@ current=(await call('/api/workspace')).data;await act({type:'complete_onboarding
 const upload=new FormData();upload.set('revision',String(current.revision));upload.set('file',new File(['Fictional Sync Applicant\nsync@example.test\nEXPERIENCE\nInvestigated security alerts and documented incidents.'],'sync-fixture.txt',{type:'text/plain'}));eq((await call('/api/files',{method:'POST',body:upload})).status,200);
 const pair=await call('/api/application-agent/pair',{method:'POST',body:{enabled:true,confirmation:'AUTHORIZE_CV_APPLICATIONS'}});eq(pair.status,200);const worker={Authorization:'Bearer '+JSON.parse(pair.data.token).token};
 await act({type:'add_job',title:'Fictional SOC Analyst',company:'Sync fixture',location:'Remote',workMode:'Remote',url:'https://fixture.example/'+owner,description:'Isolated fixture; no employer contact.',skills:[]});await act({type:'decide_job',jobId:current.state.jobs[0].id,decision:'apply'});
-const task=(await call('/api/application-agent/claim',{method:'POST',headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2}})).data.task,ids={requestId:task.requestId,claimId:task.claimId},id=randomUUID(),query='?requestId='+task.requestId;
+const task=(await call('/api/application-agent/claim',{method:'POST',headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2,coverLetterVersion:1}})).data.task,ids={requestId:task.requestId,claimId:task.claimId},id=randomUUID(),query='?requestId='+task.requestId;
 const handoff='/api/applications/handoff',workerHandoff='/api/application-agent/handoff',syncPath='/api/applications/profile-sync',workerSync='/api/application-agent/profile-sync';
 const event=(event,extra={})=>call(workerHandoff,{method:'POST',headers:worker,body:{...ids,id,event,...extra}}),command=command=>call(handoff,{method:'POST',body:{requestId:task.requestId,id,command}}),sync=()=>call(syncPath,{method:'POST',body:ids});
 eq((await event('begin',{profileSyncVersion:1,persistent:true,kind:'question',questions:['Which of the following best describes you?'],challengeHosts:[]})).status,200);
 await act({type:'complete_onboarding',fullName:'Fictional Sync Applicant',headline:'SOC analyst',targetRole:'SOC Analyst',city:'New City'});
 eq((await call(syncPath+query)).data.sync.outOfSync,true);
+eq((await call(syncPath+query)).data.sync.state,'pending');
+const automatic=(await call(workerSync+query+'&claimId='+task.claimId,{headers:worker})).data;eq(automatic.applicantProfile.city,'New City');eq(automatic.sync.state,'pending');
 eq((await call(syncPath+query,{headers:{}})).status,401);eq((await call(syncPath+query,{headers:{'oai-authenticated-user-id':owner+'-other','oai-authenticated-user-email':'other@example.test'}})).status,404);
 eq((await command('open')).status,200);eq((await call('/api/application-agent/authorize',{method:'POST',headers:worker,body:ids})).status,200);eq((await event('opened')).status,200);eq((await command('resume')).status,409);
 eq((await call(syncPath,{method:'POST',body:{...ids,claimId:randomUUID()}})).status,409);
-let r=await sync();eq(r.status,200);eq(r.data.sync.state,'pending');const first=r.data.id;
+let r=await sync();eq(r.status,200);eq(r.data.sync.state,'pending');const first=r.data.id;eq(first,automatic.sync.id);
 eq((await call('/api/application-agent/authorize',{method:'POST',headers:worker,body:ids})).status,409);
 r=await call(workerSync+query+'&claimId='+task.claimId,{headers:worker});eq(r.status,200);eq(r.data.applicantProfile.city,'New City');eq(r.data.sync.id,first);
 eq((await call(workerSync,{method:'POST',headers:worker,body:{...ids,id:first,profileSyncVersion:1}})).status,200);
@@ -40,4 +42,4 @@ if(process.env.CYBER_SYNC_UI_FIXTURE==='1'){
 }else{
  eq((await call('/api/application-agent/result',{method:'POST',headers:worker,body:{...ids,status:'uncertain',message:'Synthetic outcome only; no employer was contacted.'}})).status,200);eq((await sync()).status,409);
 }
-console.log(`PASS ${checks} same-browser profile synchronization HTTP checks: authenticated ownership, stale Open allowed, continuation blocked, original CV/claim retained, current target acknowledgement, failure/retry, and uncertain outcome protection.`);
+console.log(`PASS ${checks} automatic same-browser profile synchronization HTTP checks: authenticated ownership, stale Open allowed, continuation blocked, original CV/claim retained, current target acknowledgement, failure/retry, and uncertain outcome protection.`);
