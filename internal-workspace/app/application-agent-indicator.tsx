@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useState} from 'react';
-import {Bot,RefreshCw} from 'lucide-react';
+import {Bot} from 'lucide-react';
 import {applicationAgentIndicator,type ApplicationRunnerStatus} from '@/lib/application-agent-status';
 import './application-agent-indicator.css';
 
@@ -34,8 +34,6 @@ export function useApplicationRunnerStatus(){
 }
 
 export function ApplicationAgentIndicator({runner,unavailable,now,applicationStatus}:{runner:ApplicationRunnerStatus|null;unavailable:boolean;now:number;applicationStatus:string}){
- const [setupRequested,setSetupRequested]=useState(false);
  const indicator=applicationAgentIndicator(runner,applicationStatus,now,unavailable);
- const offline=indicator.label==='Agent offline';
- return <div className="application-agent-presence"><div className="application-agent-presence-actions"><span className={`application-agent-indicator ${indicator.tone}`} tabIndex={0} title={indicator.description} aria-label={`${indicator.label}. ${indicator.description}`}><Bot size={16} aria-hidden="true"/><span className="application-agent-presence-dot" aria-hidden="true"/><span>{indicator.label}</span></span>{offline&&<a className="button quiet application-agent-reconnect" href="cyberapply-agent://setup" title="Open the CyberApply agent setup window on this computer" onClick={()=>setSetupRequested(true)}><RefreshCw size={15} aria-hidden="true"/>Reconnect agent</a>}</div>{setupRequested&&offline&&<p className="application-agent-setup-hint" role="status">If prompted, choose Open CyberApply. If setup does not open, use <a href="/account#application-agent-heading">agent setup in Settings</a> on the Windows computer with the agent installed. Status updates after the runner checks in.</p>}</div>;
+ return <div className="application-agent-presence"><div className="application-agent-presence-actions"><span className={`application-agent-indicator ${indicator.tone}`} tabIndex={0} title={indicator.description} aria-label={`${indicator.label}. ${indicator.description}`}><Bot size={16} aria-hidden="true"/><span className="application-agent-presence-dot" aria-hidden="true"/><span>{indicator.label}</span></span></div>{!['online','working'].includes(indicator.tone)&&<p className="application-agent-connection-hint" role="status">{indicator.description}</p>}</div>;
 }

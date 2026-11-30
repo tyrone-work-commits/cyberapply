@@ -8,6 +8,19 @@ from unittest.mock import patch
 from application_agent import presence
 
 class PresenceTests(unittest.TestCase):
+ def test_temporary_network_failure_recovers_without_user_action_or_application_calls(self):
+  with TemporaryDirectory() as folder:
+   path=Path(folder);(path/'status.json').write_text(json.dumps({'pid':os.getpid(),'state':'running'}))
+   recovered=threading.Event();attempts=[]
+   def publish(*args,**kwargs):
+    attempts.append(1)
+    if len(attempts)<3:raise OSError('Synthetic temporary disconnection')
+    recovered.set();return {'notices':[]}
+   with patch('application_agent.presence.publish',side_effect=publish):
+    monitor=presence.start(path,'https://fixture.example',interval=.01,get_connection=lambda:'fictional-in-memory')
+    self.assertTrue(recovered.wait(2));presence.stop(monitor)
+    self.assertGreaterEqual(len(attempts),3);self.assertFalse(monitor.thread.is_alive())
+
  def test_authenticated_notices_are_delivered_without_a_browser_or_replaying_a_form(self):
   with TemporaryDirectory() as folder:
    path=Path(folder);(path/'status.json').write_text(json.dumps({'pid':os.getpid(),'state':'running'}));seen=threading.Event();calls=[]

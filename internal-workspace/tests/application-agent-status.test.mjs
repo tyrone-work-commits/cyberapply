@@ -5,8 +5,16 @@ await compileLibrary('.sites-runtime/application-agent-status-tests',['applicati
 const {applicationAgentIndicator:indicator}=await import('../.sites-runtime/application-agent-status-tests/application-agent-status.mjs');
 const now=Date.parse('2026-11-29T20:00:00Z');
 const runner={enabled:true,runnerState:'working',runnerLastSeenAt:new Date(now-1000).toISOString()};
-test('setup or a saved processing status alone cannot look online',()=>{
- for(const value of [{...runner,runnerLastSeenAt:undefined},{...runner,enabled:false},{...runner,runnerState:'stopped'},{...runner,runnerLastSeenAt:new Date(now-75001).toISOString()},{...runner,runnerLastSeenAt:new Date(now+1).toISOString()}])assert.equal(indicator(value,'processing',now).label,'Agent offline');
+test('temporary offline states ask the user to wait without claiming a live connection',()=>{
+ for(const value of [{...runner,runnerLastSeenAt:undefined},{...runner,runnerState:'waiting_for_connection'},{...runner,runnerLastSeenAt:new Date(now-75001).toISOString()},{...runner,runnerLastSeenAt:new Date(now+1).toISOString()}]){
+  const result=indicator(value,'processing',now);assert.equal(result.label,'Agent reconnecting');assert.equal(result.tone,'checking');assert.match(result.description,/wait.*reconnects automatically/);
+ }
+});
+
+test('setup, stopped and revoked connections do not promise automatic recovery',()=>{
+ assert.equal(indicator({...runner,enabled:false},'processing',now).label,'Agent setup needed');
+ assert.equal(indicator({...runner,runnerState:'stopped'},'processing',now).label,'Agent stopped');
+ const invalid=indicator({...runner,runnerState:'reconnect_required'},'processing',now);assert.equal(invalid.tone,'attention');assert.match(invalid.description,/waiting cannot renew/);
 });
 test('connected idle and working requests have distinct labels',()=>{
  assert.equal(indicator(runner,'processing',now).label,'Agent working');
@@ -15,6 +23,12 @@ test('connected idle and working requests have distinct labels',()=>{
 });
 test('initial and failed reads stay grey and do not assert a disconnection',()=>{
  assert.equal(indicator(null,'processing',now).tone,'checking');
- assert.equal(indicator(runner,'processing',now,true).label,'Agent status unavailable');
+ assert.equal(indicator(runner,'processing',now,true).label,'Checking agent connection');
  assert.equal(indicator({...runner,runnerState:'needs_review'},'processing',now).tone,'attention');
+});
+
+test('fresh heartbeat restores online automatically without changing saved application progress',()=>{
+ const request={status:'needs_attention',result:{message:'Saved employer question pause'}};const before=structuredClone(request);
+ assert.equal(indicator({...runner,runnerLastSeenAt:new Date(now-76000).toISOString()},request.status,now).label,'Agent reconnecting');
+ assert.equal(indicator(runner,request.status,now).label,'Agent online');assert.deepEqual(request,before);
 });

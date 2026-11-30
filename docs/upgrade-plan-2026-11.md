@@ -4,6 +4,14 @@ Source: the user's 28-page Cyber Apply Upgrade Plan PDF. It describes the retire
 
 ## Ordered checkpoints
 
+### 30 November 2026 — Passive automatic agent reconnection status
+
+Removed the Reconnect agent action from every application card and the Refresh background status / Check connection controls from Account Settings. Existing read-only ten-second status polling and the authorized native runner's heartbeat/network retry loop remain automatic. Temporary missing/stale check-ins and network waits now show a neutral “Agent reconnecting” indicator with a visible wait explanation. Failed status reads show “Checking agent connection” while checks retry; only a fresh authenticated heartbeat can restore Agent online. Applications remain accessible and saved progress is independent of connection status.
+
+Initial setup, an explicitly stopped runner and an expired/revoked connection retain accurate attention messages. The UI does not falsely promise that waiting alone can launch a stopped process, renew a revoked credential or configure a new device. First-time setup, intentional disconnect and explicit token replacement remain available in Settings. No application/browser restart, submission, credential rotation, Windows configuration or notification change is performed by status polling.
+
+Targeted status regressions cover transient reconnecting, valid fresh recovery, unavailable reads and permanent/setup cases. Six isolated native presence tests pass, including a new simulated two-failure network sequence that recovers on the third heartbeat without user action or employer calls. All 557 offline tests passed, along with TypeScript, production builds and the compiled recording artifact. Compiled local UI checks at 375/768/1200px verified the wait message on both cards, automatic recovery to online on a fresh heartbeat, neutral status-read failure, honest authorization attention, no reconnect/status-refresh controls in cards/Settings, no overflow/browser errors, and unchanged application data/revision throughout polling. Protected sign-in files/styles remain unchanged. Deployment evidence follows separately.
+
 ### 30 November 2026 — Automatic prepared-answer synchronization
 
 Published implementation `1406cfea00167043be4310ea89e4e1b2b486e0f2` and deployed Site v240 from source `e7ed5ba83919cd9c0dc3516f88f1bda5c3445725`. Deployment `appgdep_6b0dbf7414e88191a70260ca56203e3f` succeeded, preserving the existing workspace audience. The authenticated workspace read after deployment succeeded at revision 1139 with 162 vacancies and ten drafts. No live profile/library edit or real employer refill was performed as a test; automatic save-to-runner delivery and same-browser behavior were validated with the local compiled API and synthetic browser tests described below. The native runner protocol is unchanged and no worker restart is required for this server/UI release.
