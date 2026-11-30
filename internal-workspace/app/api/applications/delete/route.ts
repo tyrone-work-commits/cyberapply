@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {after} from 'next/server';
 import {MAX_APPLICATION_DELETE_SELECTION} from '@/lib/application-deletion';
 import {identity,permanentlyDeleteApplications,applicationCleanupStatus,finishApplicationCleanup,response,failure} from '@/lib/cyber-store';
 import {DomainError} from '@/lib/cyber-domain';
@@ -14,5 +15,7 @@ export async function POST(request:Request){try{
  if(z.object({action:z.literal('finish_cleanup')}).strict().safeParse(decoded).success)return response(await finishApplicationCleanup(await identity(request)));
  const parsed=schema.safeParse(decoded);if(!parsed.success)throw new DomainError('Choose records and type PERMANENTLY DELETE to confirm.');
  const user=await identity(request),body=parsed.data;
- return response({user,...await permanentlyDeleteApplications(user,body.revision,body.scope,body.applicationId,body.deleteCandidateFacts,body.applicationIds)});
+ const result=await permanentlyDeleteApplications(user,body.revision,body.scope,body.applicationId,body.deleteCandidateFacts,body.applicationIds);
+ after(async()=>{try{await finishApplicationCleanup(user);}catch{/* Durable cleanup journal remains; do not undo confirmed record deletion. */}});
+ return response({user,...result});
 }catch(error){return failure(error);}}

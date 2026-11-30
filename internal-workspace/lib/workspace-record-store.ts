@@ -85,7 +85,13 @@ export async function migrateWorkspaceRecords(db:D1Database,owner:string,row:{re
 /** Used only by explicitly confirmed permanent deletion, never by migration. */
 export function deleteWorkspaceRecordStatements(db:D1Database,owner:string,token:string,ids:string[],draftIds:string[],legacy:boolean){
  const guard='EXISTS (SELECT 1 FROM cyber_workspaces WHERE owner_id=? AND write_token=?)';
- const list=[db.prepare(`DELETE FROM cyber_workspace_records WHERE owner_id=? AND ${guard} AND ((kind IN ('application','archived_application') AND id IN (SELECT value FROM json_each(?))) OR (kind IN ('draft','archived_draft') AND id IN (SELECT value FROM json_each(?))) OR (kind='answer' AND json_extract(payload,'$.originRequestId') IN (SELECT value FROM json_each(?))))`).bind(owner,owner,token,JSON.stringify(ids),JSON.stringify(draftIds),JSON.stringify(ids))];
+ // Keep each lookup on the (owner,kind,id,version) key. A broad OR forced
+ // scans of unrelated CV-bearing application/vacancy versions during deletion.
+ const list=[
+  db.prepare(`DELETE FROM cyber_workspace_records WHERE owner_id=? AND kind IN ('application','archived_application') AND id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(owner,JSON.stringify(ids),owner,token),
+  db.prepare(`DELETE FROM cyber_workspace_records WHERE owner_id=? AND kind IN ('draft','archived_draft') AND id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(owner,JSON.stringify(draftIds),owner,token),
+  db.prepare(`DELETE FROM cyber_workspace_records WHERE owner_id=? AND kind='answer' AND json_extract(payload,'$.originRequestId') IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(owner,JSON.stringify(ids),owner,token),
+ ];
  if(legacy)list.push(db.prepare(`UPDATE cyber_workspace_records SET payload=json_remove(json_set(payload,'$.candidate.reviewed',json('false')),'$.candidate.currentSalary','$.candidate.totalExperienceYears','$.candidate.cybersecurityExperienceYears') WHERE owner_id=? AND kind IN ('application','archived_application') AND ${guard}`).bind(owner,owner,token));
  return list;
 }

@@ -6,7 +6,7 @@ import {configuredSearch} from './job-source-preferences';
 import { env } from 'cloudflare:workers';
 import { getChatGPTUser } from '@/app/chatgpt-auth';
 import { actionSchema, emptyState, liveState, retireLocalAgent, DomainError, reduceAction, record, type State, type Activity, type Attachment } from './cyber-domain';
-import { deletionPlan, deletionHistoryExpression, type DeletionScope } from './application-deletion';
+import { deletionPlan, deletionHistoryUpdate, type DeletionScope } from './application-deletion';
 import { extractCandidateFacts } from './candidate-facts';
 import { extractResume } from './resume-extraction';
 import { discover, mergeDiscovery } from './job-discovery';
@@ -133,12 +133,12 @@ export async function permanentlyDeleteApplications(user:Identity,expected:numbe
  const previous=await db().prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=? AND revision=?').bind(user.userId,expected).first<{payload:string}>();
  if(!previous)throw new DomainError('Your workspace changed. Reload before deleting records.',409);
  const {payload,statements}=await prepareWorkspaceRecordWrite(db(),user.userId,plan.state,revision,previous.payload,token,at);
- const redaction=deletionHistoryExpression(plan.ids,plan.draftIds,plan.legacy);
+ const redaction=deletionHistoryUpdate(user.userId,token,plan.ids,plan.draftIds,plan.legacy);
  const guard='EXISTS (SELECT 1 FROM cyber_workspaces WHERE owner_id=? AND write_token=?)';
  const results=await db().batch([
   db().prepare("UPDATE cyber_workspaces SET payload=?,revision=?,write_token=?,updated_at=? WHERE owner_id=? AND revision=? AND json_extract(payload,'$.__deleting') IS NULL").bind(payload,revision,token,at,user.userId,expected),
   ...statements,
-  db().prepare(`WITH redacted AS (SELECT owner_id,revision,${redaction.expression} AS clean FROM cyber_revisions WHERE owner_id=? AND ${guard}) UPDATE cyber_revisions SET payload=(SELECT CASE WHEN json_array_length(clean,'$.applicationArchive.applications')=0 AND json_array_length(clean,'$.applicationArchive.drafts')=0 AND NOT EXISTS (SELECT 1 FROM json_each(clean,'$.__workspaceRecords.entries') WHERE json_extract(value,'$.kind') IN ('archived_application','archived_draft')) THEN json_remove(clean,'$.applicationArchive','$.lastDecision') ELSE json_remove(clean,'$.lastDecision') END FROM redacted WHERE redacted.owner_id=cyber_revisions.owner_id AND redacted.revision=cyber_revisions.revision) WHERE owner_id=? AND ${guard}`).bind(...redaction.params,user.userId,user.userId,token,user.userId,user.userId,token),
+  db().prepare(redaction.sql).bind(...redaction.params),
   ...deleteWorkspaceRecordStatements(db(),user.userId,token,plan.ids,plan.draftIds,plan.legacy),
   db().prepare(`INSERT INTO cyber_revisions (owner_id,revision,payload,action,created_at) SELECT ?,?,?,?,? WHERE ${guard}`).bind(user.userId,revision,payload,'permanently_delete_application_records',at,user.userId,token),
   db().prepare(`INSERT INTO cyber_private_videos(owner_id,request_id,title,company,last_claim,claim_at,created_at,updated_at,application_deleted) SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.title'),json_extract(value,'$.company'),json_extract(value,'$.claim'),json_extract(value,'$.claimAt'),json_extract(value,'$.at'),?,1 FROM json_each(?) WHERE ${guard} ON CONFLICT(owner_id,request_id) DO UPDATE SET application_deleted=1,last_claim=excluded.last_claim,claim_at=excluded.claim_at,updated_at=excluded.updated_at`).bind(user.userId,at,JSON.stringify([...(current.state.applications||[]),...(current.state.applicationArchive?.applications||[])].filter(item=>item.agentVersion===2&&plan.ids.includes(item.id)).map(item=>({id:item.id,title:current.state.jobs.find(j=>j.id===item.jobId)?.title||'Application video',company:current.state.jobs.find(j=>j.id===item.jobId)?.company||'Employer',claim:item.claim?.id||null,claimAt:item.claim?.at||null,at:item.at}))),user.userId,token),
@@ -147,8 +147,8 @@ export async function permanentlyDeleteApplications(user:Identity,expected:numbe
  if(results[0].meta.changes!==1)throw new DomainError('Your workspace changed. Reload before permanently deleting records.',409);
  // The cleanup journal commits atomically with the exact owner/revision deletion.
  // A later R2 error must not report the already removed records as undeleted.
- let cleanupPending=plan.ids.length;
- try{cleanupPending=(await finishApplicationCleanup(user)).cleanupPending;}catch{/* Journal remains durable for an explicit cleanup retry. */}
+ // Disposable live-buffer cleanup runs after the response; the committed
+ // journal survives a storage failure and recordings are deliberately kept.
  return {revision,updatedAt:at,state:plan.state,searchCooldown:liveSearchCooldown(plan.state.discovery?.lastSearch.at),cleanupPending:0,message:'Application records deleted. Private videos are kept in Settings → Private videos until you delete them there. Your original CV files remain saved.'};
 }
 export function sourceSecrets(){const value=(env as unknown as Record<string,string|undefined>).RECRUITEE_BOARD_TOKENS;if(!value)return {};try{const parsed=JSON.parse(value);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return {};return{recruitee:Object.fromEntries(Object.entries(parsed).filter(([board,token])=>/^[a-z0-9][a-z0-9-]{0,79}$/.test(board)&&typeof token==='string'&&token.length<=2000&&!/[\r\n]/.test(token)) as [string,string][])};}catch{return {};}}

@@ -55,3 +55,22 @@ export function deletionHistoryExpression(ids:string[],draftIds:string[],legacy:
  const normalized=`json_patch(${withQuestions},CASE WHEN json_extract(payload,'$.__workspaceRecords.version')=1 THEN json_object('__workspaceRecords',json_object('version',1,'entries',json((SELECT COALESCE(json_group_array(json(ref.value)),'[]') FROM json_each(payload,'$.__workspaceRecords.entries') ref WHERE NOT ((json_extract(ref.value,'$.kind') IN ('application','archived_application') AND json_extract(ref.value,'$.id') IN (SELECT value FROM json_each(?))) OR (json_extract(ref.value,'$.kind') IN ('draft','archived_draft') AND json_extract(ref.value,'$.id') IN (SELECT value FROM json_each(?))) OR (json_extract(ref.value,'$.kind')='answer' AND EXISTS (SELECT 1 FROM cyber_workspace_records rec WHERE rec.owner_id=cyber_revisions.owner_id AND rec.kind='answer' AND rec.id=json_extract(ref.value,'$.id') AND rec.version=json_extract(ref.value,'$.version') AND json_extract(rec.payload,'$.originRequestId') IN (SELECT value FROM json_each(?))))))))) ELSE json('{}') END)`;
  return {expression:normalized,params};
 }
+
+/** Rewrite only versions that can contain the confirmed targets. Materialize
+ * the redaction once instead of recomputing CV-bearing JSON for each CASE use.
+ * Include origin-answer IDs: an older normalized revision may reference the
+ * answer after its original application was cleared from that revision.
+ */
+export function deletionHistoryUpdate(owner:string,token:string,ids:string[],draftIds:string[],legacy:boolean){
+ const redaction=deletionHistoryExpression(ids,draftIds,legacy);
+ const guard='EXISTS (SELECT 1 FROM cyber_workspaces WHERE owner_id=? AND write_token=?)';
+ const sql=`WITH needles AS MATERIALIZED (
+  SELECT value AS id FROM json_each(?)
+  UNION SELECT id FROM cyber_workspace_records WHERE owner_id=? AND kind='answer' AND json_extract(payload,'$.originRequestId') IN (SELECT value FROM json_each(?))
+ ), targets AS MATERIALIZED (
+  SELECT owner_id,revision,payload FROM cyber_revisions history WHERE owner_id=? AND ${guard} AND (${legacy?'1':'EXISTS (SELECT 1 FROM needles WHERE instr(history.payload,json_quote(needles.id))>0)'})
+ ), redacted AS MATERIALIZED (
+  SELECT owner_id,revision,${redaction.expression} AS clean FROM targets AS cyber_revisions
+ ) UPDATE cyber_revisions SET payload=(SELECT CASE WHEN json_array_length(clean,'$.applicationArchive.applications')=0 AND json_array_length(clean,'$.applicationArchive.drafts')=0 AND NOT EXISTS (SELECT 1 FROM json_each(clean,'$.__workspaceRecords.entries') WHERE json_extract(value,'$.kind') IN ('archived_application','archived_draft')) THEN json_remove(clean,'$.applicationArchive','$.lastDecision') ELSE json_remove(clean,'$.lastDecision') END FROM redacted WHERE redacted.owner_id=cyber_revisions.owner_id AND redacted.revision=cyber_revisions.revision) WHERE owner_id=? AND revision IN (SELECT revision FROM targets) AND ${guard}`;
+ return {sql,params:[JSON.stringify([...ids,...draftIds]),owner,JSON.stringify(ids),owner,owner,token,...redaction.params,owner,owner,token]};
+}
