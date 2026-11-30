@@ -90,3 +90,30 @@ class ParallelRunnerTests(unittest.TestCase):
    for t in threads:t.start()
    for t in threads:t.join(10);self.assertFalse(t.is_alive())
   self.assertEqual(peak[0],1);self.assertEqual(len(calls),10)
+
+
+ def test_slow_empty_checks_cannot_starve_read_only_menu_maintenance(self):
+  stop=threading.Event();maintained=threading.Event();calls=[];lock=threading.Lock()
+  def work(state):
+   with lock:key=len(calls);calls.append(key)
+   if key==1:time.sleep(.08)
+   return False
+  def maintenance():maintained.set();stop.set()
+  worker=threading.Thread(target=lambda:run_pool(work,stop.is_set,lambda *a,**kw:None,limit=2,interval=.001,maintenance=maintenance,wait=lambda _:time.sleep(.002)))
+  worker.start()
+  try:self.assertTrue(maintained.wait(2),'Menu maintenance was starved by repeated empty checks')
+  finally:stop.set();worker.join(3)
+  self.assertFalse(worker.is_alive());self.assertEqual(calls,[0,1])
+
+ def test_empty_slot_maintenance_does_not_block_parallel_dispatch_while_a_form_is_active(self):
+  held=threading.Event();release=threading.Event();third=threading.Event();stop=threading.Event();calls=[];lock=threading.Lock();maintained=[]
+  def work(state):
+   with lock:key=len(calls);calls.append(key)
+   if key==0:state('working');held.set();release.wait(3);return True
+   if key==1:held.wait(2);return False
+   third.set();stop.set();return False
+  worker=threading.Thread(target=lambda:run_pool(work,stop.is_set,lambda *a,**kw:None,limit=2,interval=.001,maintenance=lambda:maintained.append(True),wait=lambda _:time.sleep(.002)))
+  worker.start()
+  try:self.assertTrue(third.wait(2));self.assertEqual(maintained,[])
+  finally:stop.set();release.set();worker.join(3)
+  self.assertFalse(worker.is_alive())

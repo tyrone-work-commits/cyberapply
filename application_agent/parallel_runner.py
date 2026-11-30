@@ -49,7 +49,19 @@ def run_pool(work, stopping, publish, *, limit=MAX_PARALLEL_APPLICATIONS,
                         delay = min(300, 5 * 2 ** min(failures, 6))
                     next_check = max(next_check, clock() + delay)
             drain = stopping()
-            if not drain and clock() >= next_check:
+            with lock:
+                active = sum(value == 'working' for value in states.values())
+            # Empty claim checks can outlast the polling interval. Let their
+            # current batch drain before replenishing, otherwise the read-only
+            # menu reader never gets its intended idle maintenance turn.
+            maintenance_due = bool(needs_maintenance and maintenance and not active and not drain)
+            if maintenance_due and not pending:
+                needs_maintenance = False
+                try:
+                    maintenance()
+                except Exception:
+                    pass  # Metadata maintenance cannot replay an application.
+            if not drain and clock() >= next_check and not maintenance_due:
                 while len(pending) < limit:
                     sequence += 1
                     key = sequence
@@ -67,10 +79,4 @@ def run_pool(work, stopping, publish, *, limit=MAX_PARALLEL_APPLICATIONS,
                 pass  # A local status reader must not interrupt an employer form.
             if drain and not pending:
                 return
-            if not pending and needs_maintenance and idle_state == 'running' and maintenance and not drain:
-                needs_maintenance = False
-                try:
-                    maintenance()
-                except Exception:
-                    pass  # Maintenance never replays a form or its outcome POST.
             wait(.5)
