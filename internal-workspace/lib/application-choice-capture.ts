@@ -1,6 +1,6 @@
 import {DomainError,record,type State} from './cyber-domain';
 import {employerQuestionKey} from './employer-questions';
-import {isLocationMenu,employerChoiceLimit,locationCapture,type LocationChoiceCapture as Capture} from './employer-location-choices';
+import {isLocationMenu,employerChoiceLimit,locationCapture,locationCaptureDeadline,MENU_QUEUE_WAIT_MS,MENU_READ_MS,type LocationChoiceCapture as Capture} from './employer-location-choices';
 import {mergeApplicationQuestionChoices} from './employer-question-options';
 import {applicationQuestionChoices} from './application-question-choices';
 import {isHumanAgentQuestion} from './verification-question';
@@ -11,9 +11,9 @@ const readable=(q:Record<string,unknown>)=>String(q.question||'').length<=1000&&
 export function queueMissingLocationChoices(state:State,id:string,at=new Date().toISOString(),manualRefresh=false){
  const request=owned(state,id);
  const previous=locationCapture(request.report);
- if(request.status!=='needs_attention'||pending(previous)&&Date.parse(previous!.expiresAt)>Date.parse(at))return false;
+ if(request.status!=='needs_attention'||pending(previous)&&locationCaptureDeadline(previous!)>Date.parse(at))return false;
  const rows=Array.isArray(request.report?.questions)?request.report.questions as Record<string,unknown>[]:[];
- const attempted=new Set(previous?.requestedQuestions?.map(employerQuestionKey)||[]);
+ const attempted=new Set((previous?.attemptedQuestions||previous?.requestedQuestions||[]).map(employerQuestionKey));
  const missing=rows.filter(q=>readable(q)&&!applicationQuestionChoices(request,q,state.accountProfile?.employerQuestions||[]).options.length&&(manualRefresh||!previous||!attempted.has(employerQuestionKey(String(q.question)))));
  if(!missing.length)return false;
  const query=missing.some(q=>/city|^location\s*\*?$/i.test(String(q.question)))?state.accountProfile?.city||'':'';
@@ -25,23 +25,32 @@ function idle(request:ReturnType<typeof owned>){if(['processing','queued'].inclu
 export function queueLocationCapture(state:State,id:string,cityQuery:string,at=new Date().toISOString(),requestedQuestions?:string[]){
  const request=owned(state,id);idle(request);source(state,id);
  const config=state.newApplicationAgent;if(!config?.enabled||Date.parse(config.expiresAt)<=Date.parse(at))throw new DomainError('Reconnect your background agent in Settings before reading live menus.',409);
- const previous=locationCapture(request.report);if(pending(previous)&&Date.parse(previous!.expiresAt)>Date.parse(at))throw new DomainError('This read-only menu capture is already waiting or running.',409);
+ const previous=locationCapture(request.report);if(pending(previous)&&locationCaptureDeadline(previous!)>Date.parse(at))throw new DomainError('This read-only menu capture is already waiting or running.',409);
  if(previous?.completedAt&&Date.parse(at)-Date.parse(previous.completedAt)<15000)throw new DomainError('Wait a few seconds before reading these menus again.',429);
  if(cityQuery.length>120||! /^[\p{L}\p{N} .,'’()\-]*$/u.test(cityQuery))throw new DomainError('Enter a city name of up to 120 characters.');
  const fields=Array.isArray(request.report?.questions)?request.report.questions as Record<string,unknown>[]:[];
  if(!requestedQuestions&&!fields.some(q=>isLocationMenu(String(q.question||''))&&['select','combobox'].includes(String(q.field_type))))throw new DomainError('This application has no captured country or city dropdown to refresh.',409);
  if(requestedQuestions&&(!requestedQuestions.length||requestedQuestions.length>12||requestedQuestions.some(label=>!fields.some(q=>readable(q)&&employerQuestionKey(String(q.question))===employerQuestionKey(label)))))throw new DomainError('Only captured ordinary employer menus can be read.',409);
- const capture:Capture={id:crypto.randomUUID(),state:'queued',at,expiresAt:new Date(Date.parse(at)+120000).toISOString(),cityQuery:cityQuery.trim(),...(requestedQuestions?{requestedQuestions}:{})};
+ const attemptedQuestions=[...new Set([...(previous?.attemptedQuestions||previous?.requestedQuestions||[]),...(requestedQuestions||[])])].slice(0,200);
+ const capture:Capture={id:crypto.randomUUID(),state:'queued',at,expiresAt:new Date(Date.parse(at)+MENU_QUEUE_WAIT_MS).toISOString(),cityQuery:cityQuery.trim(),...(requestedQuestions?{requestedQuestions,attemptedQuestions}:{}),...(previous?.timeoutRecoveryCount?{timeoutRecoveryCount:previous.timeoutRecoveryCount}:{})};
  request.report={...request.report,locationCapture:capture};
  record(state,'queue_location_choice_capture','Requested a read-only employer menu inspection. No application was queued.','interface',at);
  return capture;
 }
 export function claimLocationCapture(state:State,at=new Date().toISOString()){
- if(state.applications?.some(a=>a.status==='processing'||locationCapture(a.report)?.state==='reading'&&Date.parse(locationCapture(a.report)!.expiresAt)>Date.parse(at)))return null;
+ // Recover one timed-out metadata read, never an application run. Keep a
+ // durable limit so a slow/unavailable employer cannot cause an endless loop.
+ for(const request of state.applications||[]){const previous=locationCapture(request.report);
+  if(previous?.state==='failed'&&previous.message==='The menu reader timed out. The application was not restarted.'&&(previous.timeoutRecoveryCount||0)<1){
+   if(queueMissingLocationChoices(state,request.id,at,true))locationCapture(request.report)!.timeoutRecoveryCount=1;
+  }else if(previous?.state==='ready')queueMissingLocationChoices(state,request.id,at);
+ }
+ // Retire expired readers even when a different application is still working.
+ for(const request of state.applications||[]){const capture=locationCapture(request.report);if(pending(capture)&&locationCaptureDeadline(capture!)<=Date.parse(at)){capture!.state='failed';capture!.message='The menu reader timed out. The application was not restarted.';capture!.completedAt=at;}}
+ if(state.applications?.some(a=>a.status==='processing'||locationCapture(a.report)?.state==='reading'))return null;
  for(const request of state.applications||[]){const capture=locationCapture(request.report);if(!pending(capture))continue;
-  if(Date.parse(capture!.expiresAt)<=Date.parse(at)){capture!.state='failed';capture!.message='The menu reader timed out. The application was not restarted.';capture!.completedAt=at;continue;}
   if(capture!.state!=='queued')continue;
-  try{idle(request);const job=source(state,request.id);capture!.state='reading';
+  try{idle(request);const job=source(state,request.id);capture!.state='reading';capture!.expiresAt=new Date(Date.parse(at)+MENU_READ_MS).toISOString();
    return {applicationId:request.id,captureId:capture!.id,expiresAt:capture!.expiresAt,cityQuery:capture!.cityQuery,...(capture!.requestedQuestions?{requestedQuestions:capture!.requestedQuestions}:{}),job:{id:job.id,url:job.url,applyUrl:job.applyUrl,source:job.source}};
   }catch{capture!.state='failed';capture!.message='This form is unavailable for read-only capture right now.';capture!.completedAt=at;}
  }

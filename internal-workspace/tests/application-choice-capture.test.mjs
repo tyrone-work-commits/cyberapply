@@ -3,6 +3,7 @@ import {compileLibrary} from './support/compile-library.mjs';
 const dir='.sites-runtime/location-choice-tests';await compileLibrary(dir,['application-choice-capture']);
 const {queueLocationCapture,claimLocationCapture,completeLocationCapture,queueMissingLocationChoices}=await import('../'+dir+'/application-choice-capture.mjs');
 const {emptyState}=await import('../'+dir+'/cyber-domain.mjs');const {applicationQuestionChoices}=await import('../'+dir+'/application-question-choices.mjs');
+const {locationCaptureProgress}=await import('../'+dir+'/employer-location-choices.mjs');
 const at='2026-11-06T21:00:00Z';
 test('missing location menus recover automatically once without application replay or disclosure of CV/answers',()=>{
  const s=fixture(),before=structuredClone(s.applications[0]);s.accountProfile.city='Dallas';
@@ -51,6 +52,64 @@ test('expired leases fail without restarting an application or accepting late re
 test('a reader waits for an application already working and other readers cannot claim its lease',()=>{
  const s=fixture();queueLocationCapture(s,'app','Dallas',at);s.applications.push({id:'working',status:'processing'});assert.equal(claimLocationCapture(s,at),null);assert.equal(s.applications[0].report.locationCapture.state,'queued');
  s.applications.pop();const task=claimLocationCapture(s,at);assert.ok(task);assert.equal(claimLocationCapture(s,at),null);assert.equal(s.applications[0].report.locationCapture.id,task.captureId);
+});
+
+test('queued time does not consume the active reader lease, including older queued records',()=>{
+ const s=fixture();queueLocationCapture(s,'app','Dallas',at);
+ // A legacy queue used the two-minute active deadline at enqueue time.
+ s.applications[0].report.locationCapture.expiresAt='2026-11-06T21:02:00Z';
+ assert.equal(locationCaptureProgress(s.applications[0].report.locationCapture,Date.parse('2026-11-06T21:05:00Z')),'queued');
+ const task=claimLocationCapture(s,'2026-11-06T21:05:00Z');
+ assert.equal(task.expiresAt,'2026-11-06T21:07:00.000Z');
+ completeLocationCapture(s,'app',task.captureId,[{question:'Country*',field_type:'combobox',options:['Observed option']}],'','2026-11-06T21:06:50Z');
+ assert.equal(s.applications[0].report.locationCapture.state,'ready');
+ assert.equal(s.applications[0].status,'needs_attention');
+});
+
+test('multiple waiting applications receive separate full read budgets instead of expiring behind one another',()=>{
+ const s=fixture();for(let i=1;i<10;i++)s.applications.push({...structuredClone(s.applications[0]),id:'app'+i});
+ for(const a of s.applications)queueLocationCapture(s,a.id,'Dallas',at);
+ for(let i=0;i<10;i++){
+  const claimAt=new Date(Date.parse(at)+i*60000).toISOString(),task=claimLocationCapture(s,claimAt);
+  assert.ok(task);assert.equal(Date.parse(task.expiresAt)-Date.parse(claimAt),120000);
+  completeLocationCapture(s,task.applicationId,task.captureId,[{question:'Country*',field_type:'combobox',options:['Observed option']},{question:'Location (City)*',field_type:'combobox',options:['Observed city']}],'',claimAt);
+ }
+ assert.ok(s.applications.every(a=>a.report.locationCapture.state==='ready'&&a.status==='needs_attention'));
+});
+
+test('expired reads are truthful in the UI and retired even while another application is processing',()=>{
+ const s=fixture();queueLocationCapture(s,'app','',at);claimLocationCapture(s,at);
+ const capture=s.applications[0].report.locationCapture;
+ assert.equal(locationCaptureProgress(capture,Date.parse('2026-11-06T21:01:59Z')),'reading');
+ assert.equal(locationCaptureProgress(capture,Date.parse('2026-11-06T21:02:00Z')),'expired');
+ s.applications.push({id:'busy',status:'processing'});
+ assert.equal(claimLocationCapture(s,'2026-11-06T21:03:00Z'),null);assert.equal(capture.state,'failed');
+ const waiting=fixture();queueLocationCapture(waiting,'app','',at);
+ assert.equal(locationCaptureProgress(waiting.applications[0].report.locationCapture,Date.parse('2026-11-06T21:30:00Z')),'expired');
+ assert.equal(claimLocationCapture(waiting,'2026-11-06T21:30:00Z'),null);
+ assert.equal(waiting.applications[0].report.locationCapture.state,'failed');
+});
+
+test('a timed-out metadata read is recovered once without restarting any application',()=>{
+ const s=fixture();queueLocationCapture(s,'app','Dallas',at);claimLocationCapture(s,at);
+ claimLocationCapture(s,'2026-11-06T21:03:00Z');
+ const before=structuredClone(s.applications[0]);
+ const retry=claimLocationCapture(s,'2026-11-06T21:03:20Z');assert.ok(retry);
+ assert.equal(s.applications[0].report.locationCapture.timeoutRecoveryCount,1);
+ for(const key of ['status','cv','candidate','confirmedAnswers','claim','result'])assert.deepEqual(s.applications[0][key],before[key]);
+ claimLocationCapture(s,'2026-11-06T21:06:00Z');
+ assert.equal(claimLocationCapture(s,'2026-11-06T21:06:20Z'),null);
+ assert.equal(s.applications[0].report.locationCapture.state,'failed');
+});
+
+test('more than twelve menus drain in bounded batches without rereading empty attempted menus',()=>{
+ const s=fixture();s.applications[0].report.questions=Array.from({length:17},(_,i)=>({question:'Menu '+i,field_type:'combobox',options:[]}));
+ assert.equal(queueMissingLocationChoices(s,'app',at),true);const task=claimLocationCapture(s,at);
+ completeLocationCapture(s,'app',task.captureId,task.requestedQuestions.slice(1).map(question=>({question,field_type:'combobox',options:['Observed']})),'',at);
+ const next=claimLocationCapture(s,'2026-11-06T21:00:20Z');assert.deepEqual(next.requestedQuestions,['Menu 12','Menu 13','Menu 14','Menu 15','Menu 16']);
+ completeLocationCapture(s,'app',next.captureId,next.requestedQuestions.map(question=>({question,field_type:'combobox',options:['Observed']})),'','2026-11-06T21:00:20Z');
+ assert.equal(claimLocationCapture(s,'2026-11-06T21:00:40Z'),null);
+ assert.equal(s.applications[0].report.questions[0].options.length,0);
 });
 test('only recorded location menus are merged, and unsupported queries/connections/sources fail closed',()=>{
  for(const query of ['https://evil.test','line\nbreak','@secret'])assert.throws(()=>queueLocationCapture(fixture(),'app',query,at),/city name/);

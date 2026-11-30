@@ -4,6 +4,14 @@ Source: the user's 28-page Cyber Apply Upgrade Plan PDF. It describes the retire
 
 ## Ordered checkpoints
 
+### 30 November 2026 — Employer menu queue and stale reading status
+
+Audited all ten current applications after the second card stayed on “Reading employer choices.” Nine reports had timed-out metadata captures. The two-minute deadline was created at enqueue time and reused at claim, so time waiting behind other reads/application work consumed the actual browser budget. The client also stopped polling an expired lease while continuing to render its pending state as reading. A read-only inspection of the exact second GuidePoint vacancy successfully returned seven menus in 13.9 seconds (244 calling-country options, ten saved-city search suggestions, school/degree and demographic menus). This test blocked every non-GET/HEAD request and did not upload a CV, select answers or submit.
+
+Separated bounded queue waiting (30 minutes) from the full two-minute browser lease starting on claim, including legacy queued captures. Expired readers are retired even when another application is working. One persistent, bounded metadata-only timeout recovery is allowed; unavailable/verification failures do not loop. Additional ordinary menus drain in batches of twelve, retaining attempted labels so an empty earlier menu is not repeatedly retried. Application status, chosen CV, saved answers, claims, outcomes and manual submission boundaries are unchanged. The page now distinguishes waiting/reading/expired states, refreshes pending metadata on poll/focus, and retains unsaved ordinary answer edits.
+
+Verified all 547 offline tests, including delayed claims, ten waiting requests, late-result rejection, single timeout recovery and multi-batch progress; TypeScript and production build passed. Isolated UI checks at 375/768/1200px verified pending-to-timeout messaging, captured choices, no horizontal overflow/browser errors and retention of an unsaved selection. No protected entry/sign-in styles or routes were changed. Publication and the final live per-application audit are tracked in the following checkpoint; local tests alone do not prove hosted deployment or all live employer menus.
+
 ### 30 November 2026 — Live Approve and save continuation test
 
 At the user's request, tested the first Abnormal Tech Lead Manager application on hosted v238. The visible answer form had returned to blank/unselected ordinary fields and an unchecked approval box; no successful save had existed. Used only six confirmed Account Profile-derived answers, leaving unknown employment/demographic answers and the malformed saved postal code untouched. Clicked Approve and save once. Revision 1072 recorded six approved answers; the same application was claimed at revision 1073, and the paired native runner filled the employer form before pausing at revision 1074.

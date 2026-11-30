@@ -15,5 +15,14 @@ export function employerChoiceCatalog(question:string,values:unknown,alreadyTrun
  }
  return {options,truncated};
 }
-export type LocationChoiceCapture={id:string;state:'queued'|'reading'|'ready'|'failed';at:string;expiresAt:string;cityQuery:string;requestedQuestions?:string[];message?:string;completedAt?:string};
+export type LocationChoiceCapture={id:string;state:'queued'|'reading'|'ready'|'failed';at:string;expiresAt:string;cityQuery:string;requestedQuestions?:string[];attemptedQuestions?:string[];timeoutRecoveryCount?:number;message?:string;completedAt?:string};
 export function locationCapture(report?:Record<string,unknown>){return report?.locationCapture as LocationChoiceCapture|undefined;}
+// Waiting for another reader must not consume the active browser's time budget.
+export const MENU_QUEUE_WAIT_MS=30*60*1000;
+export const MENU_READ_MS=2*60*1000;
+export function locationCaptureDeadline(capture:LocationChoiceCapture){return capture.state==='queued'?Date.parse(capture.at)+MENU_QUEUE_WAIT_MS:Date.parse(capture.expiresAt);}
+export function locationCaptureProgress(capture:LocationChoiceCapture|undefined,now=Date.now()){
+ if(!capture)return undefined;
+ if(['queued','reading'].includes(capture.state)&&!(locationCaptureDeadline(capture)>now))return 'expired';
+ return capture.state;
+}
