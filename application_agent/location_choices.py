@@ -2,7 +2,7 @@
 import ipaddress
 import re
 import socket
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 
 from .browser import (INSPECT, APPLICATION_HOST_GROUPS, CITY_LOOKUP_HOST, ApplicationAttention,
                       automatic_application_hosts, static_asset_hosts, allowed_static_asset,
@@ -21,6 +21,12 @@ def inspect_location_choices(task, *, playwright_factory=None, resolver=socket.g
     try:
         job=task.get('job') or {};source=greenhouse_source(job)
         if not source:raise ApplicationAttention('Unsupported location source.')
+        requested=task.get('requestedQuestions')
+        if requested is not None and (not isinstance(requested,list) or not 1<=len(requested)<=12 or any(not isinstance(q,str) or not 1<=len(q)<=1000 for q in requested)):
+            raise ApplicationAttention('Invalid menu request.')
+        from .verification_handoff import identity_question
+        normal=lambda q:re.sub(r'\s+',' ',str(q)).strip().rstrip('*').strip().casefold()
+        requested_keys={normal(q) for q in requested or [] if not identity_question(q) and not re.search(r'captcha|password|verification|security code|one.time code',q,re.I)}
         query=task.get('cityQuery','')
         if not isinstance(query,str) or len(query)>120 or re.search(r'[\r\n\x00-\x1f:/@]',query):
             raise ApplicationAttention('Invalid city search.')
@@ -64,10 +70,12 @@ def inspect_location_choices(task, *, playwright_factory=None, resolver=socket.g
                 except ApplicationAttention:route.abort()
             context.route('**/*',guard)
             page=context.new_page();page.set_default_timeout(timeout)
+            # Exact public vacancy embed avoids slow/blank career-site wrappers.
+            url='https://job-boards.greenhouse.io/embed/job_app?'+urlencode({'for':source['board'],'token':source['posting']})
             page.goto(url,wait_until='domcontentloaded',timeout=timeout*2)
             page.wait_for_timeout(700)
             # Some company pages load a signed board embed rather than a direct form.
-            if original not in APPLICATION_HOST_GROUPS[0]:
+            if not matching_greenhouse_embed(page.url,source) and original not in APPLICATION_HOST_GROUPS[0]:
                 for _ in range(4):
                     embeds=[src for src in page.locator('iframe[src]').evaluate_all('nodes=>nodes.map(n=>n.src)') if matching_greenhouse_embed(src,source)]
                     if len(set(embeds))==1:
@@ -85,8 +93,9 @@ def inspect_location_choices(task, *, playwright_factory=None, resolver=socket.g
                 city=bool(re.search(r'\bcity\b|^location\s*\*?$',field['label'],re.I)) and not field.get('phoneCountry')
                 if city and query and control.evaluate("e=>e.tagName==='INPUT'&&!e.readOnly"):
                     control.fill(query,timeout=timeout)
-                choices=field.get('options') or capture_combobox_options(frame,control,2500,400,field=field)
-                choices,truncated=choice_catalog(choices,400,field.get('optionsTruncated'))
+                limit=400 if LOCATION.fullmatch(field['label']) else 100
+                choices=field.get('options') or capture_combobox_options(frame,control,2500,limit,field=field)
+                choices,truncated=choice_catalog(choices,limit,field.get('optionsTruncated'))
                 return {'question':field['label'],'field_type':field['type'],'options':choices,
                         'optionsTruncated':truncated,'phoneCountry':bool(field.get('phoneCountry')),
                         **({'lookupQuery':query} if city and query else {})}
@@ -101,7 +110,7 @@ def inspect_location_choices(task, *, playwright_factory=None, resolver=socket.g
                 empty=[]
                 for field in fields:
                     if len(questions)>=12:break
-                    if field['type'] not in {'select','combobox'} or not LOCATION.fullmatch(field['label']):continue
+                    if field['type'] not in {'select','combobox'} or (normal(field['label']) not in requested_keys if requested is not None else not LOCATION.fullmatch(field['label'])):continue
                     row=read_field(frame,field);questions.append(row)
                     if not row['options']:empty.append(row)
                 # One bounded re-inspection for controls that initialized/replaced

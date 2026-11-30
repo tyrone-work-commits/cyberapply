@@ -48,3 +48,20 @@ def test_menu_lane_never_calls_application_claim_cv_authorize_or_result(monkeypa
     monkeypatch.setattr('application_agent.location_choices.inspect_location_choices',lambda *a,**kw:{'questions':[],'code':'no_results'})
     assert run_location_capture('https://internal.test','not-a-real-token',call)
     assert [p for p,_ in calls]==['/api/application-agent/location-choices/claim','/api/application-agent/location-choices/result']
+
+
+def test_requested_demographic_menu_is_captured_without_answering_or_writing():
+    choices=['Yes','No','Decline To Self Identify']
+    html=dropdowns([{'label':'Are you Hispanic/Latino?*','options':choices},{'label':'Which of the following best describes you?','options':['I am a human.','I am an AI agent.']},{'label':'Salary','options':['Do not read']}])
+    task={**TASK,'cityQuery':'','requestedQuestions':['Are you Hispanic/Latino?*','Which of the following best describes you?']}
+    result,posts=read(html,task)
+    assert not posts and result['code']==''
+    assert [q['question'] for q in result['questions']]==['Are you Hispanic/Latino?*']
+    assert result['questions'][0]['options']==choices
+
+
+def test_requested_menu_validation_does_not_fall_back_to_unrequested_fields():
+    html=dropdowns([{'label':'Country','options':['Do not read']}])
+    for requested in [[],['Which of the following best describes you?'],['Captcha verification'],['x']*13]:
+        result,posts=read(html,{**TASK,'requestedQuestions':requested})
+        assert not posts and not result['questions']

@@ -1,6 +1,6 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import ts from 'typescript';import {readFile,writeFile,mkdir} from 'node:fs/promises';
-const dir='.sites-runtime/location-choice-tests';await mkdir(dir,{recursive:true});
-for(const name of ['prepared-profile','application-form-questions','employer-location-choices','application-choice-capture','features','candidate-facts','cover-letter','cyber-domain','employer-questions','application-agent-state','application-deletion','job-catalog','job-discovery','job-extraction','scan-taxonomy','provider-jobs','employer-question-options','application-question-choices'])await writeFile(`${dir}/${name}.mjs`,ts.transpileModule(await readFile(`lib/${name}.ts`,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replace(/from '(\.\/[^']+)'/g,"from '$1.mjs'"));
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {compileLibrary} from './support/compile-library.mjs';
+const dir='.sites-runtime/location-choice-tests';await compileLibrary(dir,['application-choice-capture']);
 const {queueLocationCapture,claimLocationCapture,completeLocationCapture,queueMissingLocationChoices}=await import('../'+dir+'/application-choice-capture.mjs');
 const {emptyState}=await import('../'+dir+'/cyber-domain.mjs');const {applicationQuestionChoices}=await import('../'+dir+'/application-question-choices.mjs');
 const at='2026-11-06T21:00:00Z';
@@ -57,4 +57,25 @@ test('only recorded location menus are merged, and unsupported queries/connectio
  const s=fixture();queueLocationCapture(s,'app','',at);const task=claimLocationCapture(s,at);completeLocationCapture(s,'app',task.captureId,[{question:'Salary',field_type:'combobox',options:['Invented']},{question:'Country',field_type:'combobox',options:['Offered']}],'',at);assert.equal(s.applications[0].report.questions.length,2);assert.equal(s.applications[0].report.questions[0].options[0],'Offered');
  const disconnected=fixture();delete disconnected.newApplicationAgent;assert.throws(()=>queueLocationCapture(disconnected,'app','',at),/Reconnect/);
  const other=fixture();other.jobs[0].source.provider='lever';assert.throws(()=>queueLocationCapture(other,'app','',at),/Greenhouse/);
+});
+
+
+test('missing demographic menus get an exact read-only lease and keep the answer blank',()=>{
+ const s=fixture(),a=s.applications[0];a.report.questions=[{question:'Are you Hispanic/Latino?*',field_type:'combobox',options:[]}];
+ const before=structuredClone(a);assert.equal(queueMissingLocationChoices(s,'app',at),true);
+ const task=claimLocationCapture(s,at);assert.deepEqual(task.requestedQuestions,['Are you Hispanic/Latino?*']);assert.equal(task.cityQuery,'');
+ assert.equal(task.cv,undefined);assert.equal(task.candidate,undefined);assert.equal(task.confirmedAnswers,undefined);
+ completeLocationCapture(s,'app',task.captureId,[{question:'Are you Hispanic/Latino?*',field_type:'combobox',options:['Yes','No','Decline To Self Identify']},{question:'Unrequested menu',field_type:'combobox',options:['Ignore']}],'',at);
+ assert.deepEqual(a.report.questions[0].options,['Yes','No','Decline To Self Identify']);assert.equal(a.report.questions.length,1);
+ for(const key of ['status','cv','candidate','confirmedAnswers','claim','result'])assert.deepEqual(a[key],before[key]);
+ assert.equal(s.accountProfile.employerQuestions.find(q=>q.question==='Are you Hispanic/Latino?*').answer,'');
+ assert.equal(queueMissingLocationChoices(s,'app','2026-11-06T21:00:20Z'),false);
+});
+test('ordinary-menu recovery excludes verification and does not loop on failed reads',()=>{
+ const s=fixture();s.applications[0].report.questions=[{question:'Which of the following best describes you?',field_type:'combobox',options:[]},{question:'reCAPTCHA verification',field_type:'combobox',options:[]}];
+ assert.equal(queueMissingLocationChoices(s,'app',at),false);
+ s.applications[0].report.questions.push({question:'Are you Hispanic/Latino?',field_type:'combobox',options:[]});
+ assert.equal(queueMissingLocationChoices(s,'app',at),true);const task=claimLocationCapture(s,at);completeLocationCapture(s,'app',task.captureId,[],'unavailable',at);
+ assert.equal(queueMissingLocationChoices(s,'app','2026-11-06T21:00:20Z'),false);
+ assert.equal(queueMissingLocationChoices(s,'app','2026-11-06T21:00:20Z',true),true);
 });

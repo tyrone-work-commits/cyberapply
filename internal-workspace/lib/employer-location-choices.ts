@@ -15,5 +15,5 @@ export function employerChoiceCatalog(question:string,values:unknown,alreadyTrun
  }
  return {options,truncated};
 }
-export type LocationChoiceCapture={id:string;state:'queued'|'reading'|'ready'|'failed';at:string;expiresAt:string;cityQuery:string;message?:string;completedAt?:string};
+export type LocationChoiceCapture={id:string;state:'queued'|'reading'|'ready'|'failed';at:string;expiresAt:string;cityQuery:string;requestedQuestions?:string[];message?:string;completedAt?:string};
 export function locationCapture(report?:Record<string,unknown>){return report?.locationCapture as LocationChoiceCapture|undefined;}
