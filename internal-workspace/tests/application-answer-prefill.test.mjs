@@ -2,7 +2,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import ts
 import {createElement} from 'react';import {renderToStaticMarkup} from 'react-dom/server';
 const dir='.sites-runtime/application-answer-prefill-tests';await mkdir(dir,{recursive:true});
 for(const name of ['verification-question','application-answer-prefill','application-form-questions','application-question-choices','employer-questions','employer-location-choices','candidate-facts','expected-salary'])await writeFile(`${dir}/${name}.mjs`,ts.transpileModule(await readFile(`lib/${name}.ts`,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replace(/from '(\.\/[^']+)'/g,"from '$1.mjs'"));
-const component=ts.transpileModule((await readFile('app/application-question-answers.tsx','utf8')).replace("import './application-question-attention.css';",''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText.replace(/from ['"]@\/lib\/([^'"]+)['"]/g,"from './$1.mjs'");await writeFile(`${dir}/application-question-answers.mjs`,component.replace(/from '(\.\/[^']+)'/g,(_,name)=>"from '"+name+(name.endsWith('.mjs')?'':'.mjs')+"'"));
+const component=ts.transpileModule((await readFile('app/application-question-answers.tsx','utf8')).replace(/import '\.\/[^']+\.css';/g,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText.replace(/from ['"]@\/lib\/([^'"]+)['"]/g,"from './$1.mjs'");await writeFile(`${dir}/application-question-answers.mjs`,component.replace(/from '(\.\/[^']+)'/g,(_,name)=>"from '"+name+(name.endsWith('.mjs')?'':'.mjs')+"'"));
 for(const name of ['application-verification-handoff','employer-multi-select']){const child=ts.transpileModule((await readFile(`app/${name}.tsx`,'utf8')).replace(/import '\.\/[^']+\.css';/g,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;await writeFile(`${dir}/${name}.mjs`,child);}
 const {applicationAnswerPrefill:prefill,offeredAnswer}=await import('../'+dir+'/application-answer-prefill.mjs');
 const {ApplicationQuestionAnswers}=await import('../'+dir+'/application-question-answers.mjs');
@@ -176,4 +176,18 @@ test('a saved travel selection remains selected and clears only a stale resolved
  const valid=render(options);assert.match(valid,/<option value="25-50%" selected="">/);assert.doesNotMatch(valid,/data-attention=|Select valid offered choices/);
  assert.match(render(options.filter(o=>o!=='25-50%')),/Select valid offered choices/);assert.match(render(options.filter(o=>o!=='25-50%')),/data-attention="invalid"/);
  assert.match(render(options,'The employer requires a separate travel document.'),/separate travel document/);assert.match(render(options,reason,'uncertain'),/Select valid offered choices/);
+});
+
+
+test('a saved ordinary answer keeps Save disabled after a reload without a verification question',()=>{
+ const request=app({confirmedAnswers:[{question:'Preferred shift?',value:'Night'}],answerSave:{at:'2026-11-30T12:00:00Z',count:1},report:{questions:[{question:'Preferred shift?',field_type:'select',options:['Day','Night']}]}});
+ const html=renderToStaticMarkup(createElement(ApplicationQuestionAnswers,{application:request,employerQuestions:[],busy:false,onSave:async()=>true,onRefreshChoices:async()=>''}));
+ assert.match(html,/data-answer-save-locked="true"/);assert.match(html,/<button type="submit"[^>]*disabled=""/);assert.match(html,/Answers saved/);assert.match(html,/role="tooltip"/);assert.match(html,/agent uses these saved answers/i);
+});
+test('queued and processing saved answers retain a disabled control with truthful usage guidance',()=>{
+ for(const status of ['queued','processing']){
+  const request=app({status,confirmedAnswers:[{question:'Preferred shift?',value:'Night'}],answerSave:{at:'2026-11-30T12:00:00Z',count:1}});
+  const html=renderToStaticMarkup(createElement(ApplicationQuestionAnswers,{application:request,employerQuestions:[],busy:false,onSave:async()=>true,onRefreshChoices:async()=>''}));
+  assert.match(html,/<button type="button"[^>]*disabled=""/);assert.match(html,/Answers saved/);assert.match(html,status==='queued'?/when it picks up this request/:/agent is using your saved answers/i);
+ }
 });

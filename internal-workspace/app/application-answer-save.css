@@ -1,0 +1,5 @@
+.employer-answer-save-control{display:inline-flex;position:relative;max-width:100%;vertical-align:middle}
+.employer-answer-save-control[data-answer-save-locked] button{pointer-events:none}
+.employer-answer-save-tooltip{position:absolute;bottom:calc(100% + 8px);left:0;z-index:30;box-sizing:border-box;width:min(280px,calc(100vw - 64px));padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);font-size:.875rem;line-height:1.5;box-shadow:0 5px 18px #0002;white-space:normal;visibility:hidden;opacity:0;pointer-events:none}
+.employer-answer-save-control:hover .employer-answer-save-tooltip,.employer-answer-save-control:focus-within .employer-answer-save-tooltip{visibility:visible;opacity:1}
+.employer-answer-save-control:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:8px}
