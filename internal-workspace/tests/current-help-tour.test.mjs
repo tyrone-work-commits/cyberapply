@@ -12,16 +12,16 @@ test('Help and the tour describe current tools without directing users to remove
  assert.equal(tourSteps.length,17);
  assert.ok(tourSteps.every(step=>['explore','search','saved','applications','workspace','activity','account'].includes(step.area)&&step.target));
 });
-test('deletion Help retains recordings and explains where owners can watch, download and delete them',()=>{
+test('deletion Help removes associated videos and does not advertise recording storage',()=>{
  const answer=help.helpFaq.find(row=>row.question==='How do I delete several applications?').answer;
- assert.match(answer,/saved recordings and job titles remain in Settings → Private videos/);
- assert.match(answer,/watch, download or permanently delete individual or multiple videos/);
- assert.doesNotMatch(answer,/deletes the selected records and recordings/);
+ assert.match(answer,/deletes the selected application records and associated videos/);
+ assert.doesNotMatch(answer,/Private videos|remain in Settings/);
+ assert.match(help.helpFaq.find(row=>row.question==='How do I watch the agent live?').answer,/does not save a recording/);
 });
 test('guidance distinguishes designated answer sources, manual clicks and actual employer confirmation',()=>{
  assert.match(help.basicHelp('Where do answers and salary come from?'),/priority over older library answers/);
  assert.match(help.basicHelp('What do the Submit counters mean?'),/zero does not mean you never submitted/);
  assert.match(help.basicHelp('What do the Submit counters mean?'),/Applied still requires the employer/);
  assert.ok(tourSteps.some(step=>step.description.includes('manual Submit clicks')));
- assert.ok(tourSteps.some(step=>step.description.includes('Private videos')));
+ assert.ok(tourSteps.some(step=>step.description.includes('Live viewing is not saved')));
 });

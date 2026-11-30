@@ -147,9 +147,6 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
         if not parallel and run_location_capture(site,token,call_site,site_access_token,browser_channel,on_state):return True
     except HTTPError as error:
         if error.code!=404:raise
-    from .recording_delivery import RecordingDelivery,flush_pending
-    try:flush_pending(site,token,site_access_token)
-    except Exception:pass
     task = call_site(site, token, "/api/application-agent/claim", {"profileAnswersVersion":5,"manualSubmitVersion":4,"verificationHandoffVersion":2,"coverLetterVersion":1,**({'parallelApplicationsVersion':1} if parallel else {})}, site_access_token=site_access_token)["task"]
     if not task:
         if not parallel:maybe_refresh_sources(site,token,site_access_token)
@@ -169,9 +166,7 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
             from .profile_sync import ProfileSync
             handoff.profile_sync=ProfileSync(handoff.call,task)
         try:
-            delivery=RecordingDelivery(site,token,task,site_access_token)
-            watch=LiveWatch(lambda body:call_site(site,token,'/api/application-agent/watch',body,site_access_token=site_access_token,timeout=4),task['requestId'],task['claimId'],record=True,on_part=delivery.part)
-            delivery.observe(watch.recording)
+            watch=LiveWatch(lambda body:call_site(site,token,'/api/application-agent/watch',body,site_access_token=site_access_token,timeout=4),task['requestId'],task['claimId'],record=False)
         except Exception:watch=None
         def authorize():
             return call_site(site,token,"/api/application-agent/authorize",{"requestId":task["requestId"],"claimId":task["claimId"]}, site_access_token=site_access_token).get("authorized") is True
@@ -200,21 +195,10 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
         if len(json.dumps(result['report'])) > 55000:
             result['report']={"note":"Detailed report exceeded the saved record limit.","experience":report.get('experience',{}),"recovery":report.get('recovery',{})}
     if 'memory' in locals():result['report']['questionDelivery']=memory
-    info=watch.recording_info if watch else None
-    result.setdefault('report',{})['recording']={'capture':'ready' if info else 'unavailable',**({'durationSeconds':round(watch.recording.frames/8,3) if getattr(watch,'recording',None) else info['duration'],'parts':watch.recording.parts if getattr(watch,'recording',None) else 1,'partial':watch.recording.partial if getattr(watch,'recording',None) else info['partial']} if info else {})}
+    result.setdefault('report',{})['recording']={'capture':'disabled'}
     try:
         call_site(site, token, "/api/application-agent/result", {"requestId":task["requestId"],"claimId":task["claimId"],**result}, site_access_token=site_access_token)
     finally:
-        if delivery:
-            try:delivery.finish(getattr(watch,'recording',None))
-            except Exception:pass
-        if info and not delivery:
-            for attempt in range(2):
-                try:
-                    upload_recording(site,token,task,info,site_access_token)
-                    break
-                except Exception:
-                    if attempt:print('Application recording upload could not be confirmed. Application outcome is unchanged.')
         if watch:watch.cleanup_recording()
     print("Application agent:", result["status"], "â€”", result["message"])
     return True

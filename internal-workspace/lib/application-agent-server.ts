@@ -1,4 +1,5 @@
 import {assertPrivateVideoAvailable,privateVideoContext,privateVideoWorkerItem,rememberPrivateVideoTitle} from './private-videos';
+import {SAVED_RECORDINGS_ENABLED,RECORDINGS_DISABLED_MESSAGE,discardRecordingBody} from './recording-policy';
 import {applicationSyncInfo,synchronizeApplicationProfile,acknowledgeApplicationSync,applicationSyncAllowed} from './application-profile-sync';
 import {recoverExpiredBrowserSessions} from './application-browser-recovery-server';
 import {canAutomaticallyRecoverBrowser} from './automatic-browser-recovery';
@@ -186,6 +187,10 @@ export async function profileSyncOwner(request:Request){try{
  const user=await identity(request),url=new URL(request.url);
  const body=request.method==='POST'?z.object({requestId:z.string().min(1).max(300),claimId:z.string().uuid().optional()}).strict().parse(await json(request)):null;
  if(body)sameOrigin(request);
+ if(!body&&url.searchParams.get('all')==='1'){
+  const current=await load(user);
+  return response({items:Object.fromEntries((current.state.applications||[]).filter(item=>item.applicantProfile&&!['applied','uncertain','failed'].includes(item.status)).map(item=>[item.id,applicationSyncInfo(current.state,item)]))});
+ }
  const id=body?.requestId||watchId.parse(url.searchParams.get('requestId'));
  for(let attempt=0;attempt<3;attempt++){
   const current=await load(user),item=current.state.applications?.find(a=>a.id===id);
@@ -459,6 +464,7 @@ function recordingOwnerItem(state:State,id:string){
  if(!item)throw new DomainError('This application is not in your workspace.',404);return item;
 }
 export async function saveRecording(request:Request){
+ if(!SAVED_RECORDINGS_ENABLED){try{await discardRecordingBody(request);await worker(request);return response({error:RECORDINGS_DISABLED_MESSAGE,code:'recordings_disabled'},410);}catch(error){return failure(error);}}
  let writtenKey:string|undefined;
  try{
   const user=await worker(request),url=new URL(request.url),ids=claimBody.parse({requestId:url.searchParams.get('requestId'),claimId:url.searchParams.get('claimId')});
@@ -491,6 +497,7 @@ export async function saveRecording(request:Request){
  }
 }
 export async function recordingViewer(request:Request,library=false){try{
+ if(!SAVED_RECORDINGS_ENABLED){await identity(request);throw new DomainError(RECORDINGS_DISABLED_MESSAGE,410);}
  const user=await identity(request),url=new URL(request.url),id=watchId.parse(url.searchParams.get('requestId')),context=await privateVideoContext(user,id,library),current=context.current;
  if(url.searchParams.get('download')==='1')return await downloadApplicationRecording(request,user,id,library);
  const attempt=url.searchParams.get('attempt');
@@ -522,6 +529,7 @@ export async function recordingViewer(request:Request,library=false){try{
 
 // Recording-only progress survives an expired form lease; it cannot alter the job outcome.
 export async function recordingStatus(request:Request){try{
+ if(!SAVED_RECORDINGS_ENABLED){await discardRecordingBody(request);await worker(request);throw new DomainError(RECORDINGS_DISABLED_MESSAGE,410);}
  const user=await worker(request),body=claimBody.extend({state:z.enum(['capturing','upload_pending','saved','failed','interrupted']),code:z.enum(['','recording_limit','capture_interrupted','no_frames','runner_interrupted','upload_retrying']),parts:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),partial:z.boolean()}).strict().parse(await json(request));
  const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,body.requestId,current,body.claimId);
  if(!recordingClaimValid(item,body.claimId))throw new DomainError('This recording does not match an owned application run.',409);

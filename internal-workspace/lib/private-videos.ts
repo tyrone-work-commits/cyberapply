@@ -5,15 +5,17 @@ import {DomainError,type ApplicationRequest,type Job} from './cyber-domain';
 import {recordingPrefix,recordingClaimValid,retainedRecordingClaim} from './application-recordings';
 import {watchStorageKeys} from './agent-watch-storage';
 import {applicationEmployerLink} from './application-employer-link';
+import {SAVED_RECORDINGS_ENABLED,RECORDINGS_DISABLED_MESSAGE} from './recording-policy';
 
 export type PrivateVideoRow={owner_id:string;request_id:string;title:string;company:string;last_claim:string|null;claim_at:string|null;created_at:string;updated_at:string;application_deleted:number;state:'saved'|'deleting'|'deleted'};
 const idSchema=z.string().min(1).max(300);
 const detailsSchema=z.object({action:z.literal('save_details'),id:idSchema,title:z.string().trim().min(1).max(500),company:z.string().trim().min(1).max(300)}).strict();
 function db(){if(!env.DB)throw new DomainError('Private video storage is unavailable.',503);return env.DB;}
 export const privateVideoRow=(owner:string,id:string)=>db().prepare('SELECT * FROM cyber_private_videos WHERE owner_id=? AND request_id=?').bind(owner,id).first<PrivateVideoRow>();
-export async function assertPrivateVideoAvailable(owner:string,id:string){const row=await privateVideoRow(owner,id);if(row&&row.state!=='saved')throw new DomainError('This private video was deleted or is being deleted.',410);return row;}
+export async function assertPrivateVideoAvailable(owner:string,id:string){if(!SAVED_RECORDINGS_ENABLED)return null;const row=await privateVideoRow(owner,id);if(row&&row.state!=='saved')throw new DomainError('This private video was deleted or is being deleted.',410);return row;}
 /** Preserve the vacancy identity when recording starts, independently of later job/application edits. */
 export async function rememberPrivateVideoTitle(user:Identity,id:string,current:Snapshot){
+ if(!SAVED_RECORDINGS_ENABLED)return;
  const item=[...(current.state.applications||[]),...(current.state.applicationArchive?.applications||[])].find(a=>a.id===id),job=current.state.jobs.find(j=>j.id===item?.jobId);
  if(!item||!job)return;
  const row=await privateVideoRow(user.userId,id);if(row?.state==='saved'&&row.title&&row.company)return;
@@ -80,6 +82,7 @@ async function cleanDeletedVideo(owner:string,id:string,budget:{remaining:number
 }
 
 export async function privateVideos(request:Request){try{
+ if(!SAVED_RECORDINGS_ENABLED){await identity(request);throw new DomainError(RECORDINGS_DISABLED_MESSAGE,410);}
  const user=await identity(request),current=await load(user),url=new URL(request.url);
  if(request.method==='GET'){
   const cursor=url.searchParams.get('cursor')||undefined;if(cursor&&cursor.length>2000)throw new DomainError('Invalid private video cursor.');

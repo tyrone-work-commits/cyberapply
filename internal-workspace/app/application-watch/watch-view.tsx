@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import '../workspace-header.css';
 import './live-video.css';
-import {ApplicationRecording} from '../application-recording';
+import {LiveOnlyPlayer} from '../live-only-player';
 import {ApplicationVerificationHandoff} from '../application-verification-handoff';
 import {ApplicationManualSubmit} from '../application-manual-submit';
 import {createPortal} from 'react-dom';
@@ -29,7 +29,7 @@ export default function AgentWatch({requestId,embedded=false,onClose}:{requestId
     const response=await fetch('/api/applications/watch?part=status&requestId='+encodeURIComponent(requestId),{cache:'no-store',signal:controller.signal}),data=await response.json() as Info&{error?:string};
     if(!response.ok)throw Error(data.error||'The application status is unavailable.');
     if(!disposed){setInfo(data);setMessage(data.message);}
-   }catch(error){if(!disposed)setMessage((error as Error).name==='AbortError'?'Status connection timed out. Saved footage remains available; reconnecting.':(error as Error).message);}
+   }catch(error){if(!disposed)setMessage((error as Error).name==='AbortError'?'Status connection timed out; reconnecting to the live feed.':(error as Error).message);}
    finally{clearTimeout(timeout);if(!disposed)timer=setTimeout(poll,3000);}
   }
   void poll();return()=>{disposed=true;controller?.abort();if(timer)clearTimeout(timer);};
@@ -40,14 +40,14 @@ export default function AgentWatch({requestId,embedded=false,onClose}:{requestId
  }
  const content=<section ref={panel} className={embedded?'application-live-view'+(mobile?' mobile-live-video':''):'agent-watch-page'} role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="Live application agent video" onKeyDown={keyboard}>
   <header className="agent-watch-header signed-in-page-header">{!embedded&&<a className="brand" href="/workspace">CyberApply</a>}<strong><Video size={19}/>Live now</strong>{onClose?<button ref={close} type="button" className="button quiet" onClick={onClose}><X size={17}/>{mobile?'Close':'Hide'}</button>:<a className="button quiet" href="/workspace"><ArrowLeft size={16}/>Back to workspace</a>}</header>
-  <div className="agent-watch-intro"><h2>{info?.title||'Your application'}{info?.company?' · '+info.company:''}</h2><p role="status">Current agent status: {message}</p><p className="subtle"><LockKeyhole size={15}/>Rewind or pause this same timeline, then choose Go live. New uploaded footage extends it automatically, including after the agent resumes. While you answer questions, the last available frame stays visible. Approve and save your answers in Applications; resumed footage extends this same player automatically. Playback has a short upload buffer.</p></div>
-  <ApplicationRecording requestId={requestId} embedded dvr liveInfo={info}/>
-  {info?.privateCheck&&<p className="live-handoff-message" role="status">A private verification check is in progress. Its frames are hidden; you can still watch earlier footage.</p>}
+  <div className="agent-watch-intro"><h2>{info?.title||'Your application'}{info?.company?' · '+info.company:''}</h2><p role="status">Current agent status: {message}</p><p className="subtle"><LockKeyhole size={15}/>Live viewing only. Footage is not saved. Answer employer questions in Applications; the live feed resumes when the agent continues.</p></div>
+  <LiveOnlyPlayer requestId={requestId} active={!!info?.active&&info.status==='processing'&&!info.privateCheck}/>
+  {info?.privateCheck&&<p className="live-handoff-message" role="status">A private verification check is in progress. Its frames are hidden and no recording is saved.</p>}
   {info&&['needs_input','manual','resuming','submit'].includes(info.control||'')&&<p className="live-handoff-message" role="status">{info.message}{info.status==='needs_attention'&&<> <a href="/workspace?view=applications">Answer employer questions in Applications</a></>}</p>}
   {info?.status==='processing'&&<ApplicationVerificationHandoff requestId={requestId}/>}
   {info?.control==='submit'&&<ApplicationManualSubmit requestId={requestId}/>}
-  <p className="subtle">Answer ordinary employer questions in Applications, then approve and save to continue. Only when requested, take manual control in the exact agent browser for verification or final Submit. Final Submit on Greenhouse/reCAPTCHA forms remains yours. Watching, rewinding or Go live never applies, retries or submits a job.</p>
-  <p className="subtle">One private, silent video from the start of the application through your manual answers and final submission. New recorder runs have no fixed duration or total-size cutoff. Ordinary manual actions and waits stay in the timeline; passwords, emailed codes and CAPTCHA checks stay hidden. Recording requires the computer and runner to stay on and enough storage to remain available. Interruptions and missing older footage are reported honestly.</p>
+  <p className="subtle">Answer ordinary employer questions in Applications, then approve and save to continue. Only when requested, take manual control in the exact agent browser for verification or final Submit. Final Submit on Greenhouse/reCAPTCHA forms remains yours. Watching the live feed never applies, retries or submits a job.</p>
+  <p className="subtle">The live feed uses a short rolling buffer. It is not a saved recording. Private passwords, emailed codes and CAPTCHA checks stay hidden.</p>
  </section>;
  return mobile?createPortal(content,document.body):content;
 }

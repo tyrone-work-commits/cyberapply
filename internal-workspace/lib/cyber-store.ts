@@ -1,4 +1,5 @@
 import {cleanApplicationMedia,type ApplicationCleanupRow} from './application-media-cleanup';
+import {storageFailureCode} from './storage-failure';
 import {automaticallySynchronizeApplications} from './application-profile-sync';
 import {queueLocationCapture,queueMissingLocationChoices} from './application-choice-capture';
 import {enrichJob} from './job-extraction';
@@ -29,8 +30,11 @@ export function workspaceIdentity(user: Identity, mode: unknown): Identity {
 export async function identity(request?: Request): Promise<Identity> { const user = await getChatGPTUser(); if (!user) throw new DomainError('Sign in with ChatGPT to access your private workspace.', 401); return workspaceIdentity(user,request?new URL(request.url).searchParams.get('mode'):undefined); }
 export async function load(user: Identity): Promise<Snapshot> {
   const now = new Date().toISOString();
-  await db().prepare('INSERT OR IGNORE INTO cyber_workspaces (owner_id,revision,payload,write_token,updated_at) VALUES (?,0,?,?,?)').bind(user.userId, JSON.stringify(emptyState(user.email)), crypto.randomUUID(), now).run();
   let row = await db().prepare('SELECT revision,payload,updated_at FROM cyber_workspaces WHERE owner_id=?').bind(user.userId).first<{revision:number;payload:string;updated_at:string}>();
+  if(!row){
+   await db().prepare('INSERT OR IGNORE INTO cyber_workspaces (owner_id,revision,payload,write_token,updated_at) VALUES (?,0,?,?,?)').bind(user.userId, JSON.stringify(emptyState(user.email)), crypto.randomUUID(), now).run();
+   row=await db().prepare('SELECT revision,payload,updated_at FROM cyber_workspaces WHERE owner_id=?').bind(user.userId).first<{revision:number;payload:string;updated_at:string}>();
+  }
   if (!row) throw new DomainError('Workspace could not be loaded.', 503);
   const stored=JSON.parse(row.payload);
   if(stored.__deleting===true)throw new DomainError('Your CyberApply account deletion is in progress. Open Account to retry cleanup.',409);
@@ -110,9 +114,9 @@ export async function finishApplicationCleanup(user:Identity){
  await ensureAccountActive(user);
  return cleanApplicationMedia(user.userId,{
   rows:async()=>{const rows=await db().prepare('SELECT request_id,cover_key FROM cyber_application_media_cleanup WHERE owner_id=? ORDER BY created_at,request_id LIMIT 100').bind(user.userId).all<ApplicationCleanupRow>();return rows.results;},
-  complete:async id=>{await db().batch([db().prepare('DELETE FROM cyber_application_browser_windows WHERE owner_id=? AND request_id=?').bind(user.userId,id),db().prepare('DELETE FROM cyber_application_media_cleanup WHERE owner_id=? AND request_id=?').bind(user.userId,id)]);},
+  complete:async id=>{await db().batch([db().prepare("UPDATE cyber_private_videos SET state='deleted',title='',company='',last_claim=NULL,claim_at=NULL WHERE owner_id=? AND request_id=?").bind(user.userId,id),db().prepare('DELETE FROM cyber_application_browser_windows WHERE owner_id=? AND request_id=?').bind(user.userId,id),db().prepare('DELETE FROM cyber_application_media_cleanup WHERE owner_id=? AND request_id=?').bind(user.userId,id)]);},
   count:async()=>(await applicationCleanupStatus(user)).cleanupPending,
- },files());
+ },files(),256);
 }
 
 export async function permanentlyDeleteApplications(user:Identity,expected:number,scope:DeletionScope,applicationId?:string,deleteCandidateFacts=false,applicationIds?:string[]){
@@ -141,15 +145,15 @@ export async function permanentlyDeleteApplications(user:Identity,expected:numbe
   db().prepare(redaction.sql).bind(...redaction.params),
   ...deleteWorkspaceRecordStatements(db(),user.userId,token,plan.ids,plan.draftIds,plan.legacy),
   db().prepare(`INSERT INTO cyber_revisions (owner_id,revision,payload,action,created_at) SELECT ?,?,?,?,? WHERE ${guard}`).bind(user.userId,revision,payload,'permanently_delete_application_records',at,user.userId,token),
-  db().prepare(`INSERT INTO cyber_private_videos(owner_id,request_id,title,company,last_claim,claim_at,created_at,updated_at,application_deleted) SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.title'),json_extract(value,'$.company'),json_extract(value,'$.claim'),json_extract(value,'$.claimAt'),json_extract(value,'$.at'),?,1 FROM json_each(?) WHERE ${guard} ON CONFLICT(owner_id,request_id) DO UPDATE SET application_deleted=1,last_claim=excluded.last_claim,claim_at=excluded.claim_at,updated_at=excluded.updated_at`).bind(user.userId,at,JSON.stringify([...(current.state.applications||[]),...(current.state.applicationArchive?.applications||[])].filter(item=>item.agentVersion===2&&plan.ids.includes(item.id)).map(item=>({id:item.id,title:current.state.jobs.find(j=>j.id===item.jobId)?.title||'Application video',company:current.state.jobs.find(j=>j.id===item.jobId)?.company||'Employer',claim:item.claim?.id||null,claimAt:item.claim?.at||null,at:item.at}))),user.userId,token),
+  db().prepare(`UPDATE cyber_private_videos SET state='deleting',application_deleted=1,updated_at=? WHERE owner_id=? AND request_id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(at,user.userId,JSON.stringify(plan.ids),user.userId,token),
   db().prepare(`INSERT OR IGNORE INTO cyber_application_media_cleanup (owner_id,request_id,cover_key,created_at) SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.key'),? FROM json_each(?) WHERE ${guard}`).bind(user.userId,at,JSON.stringify([...(current.state.applications||[]),...(current.state.applicationArchive?.applications||[])].filter(item=>plan.ids.includes(item.id)).map(item=>({id:item.id,key:item.coverLetter?.key||null}))),user.userId,token),
  ]);
  if(results[0].meta.changes!==1)throw new DomainError('Your workspace changed. Reload before permanently deleting records.',409);
  // The cleanup journal commits atomically with the exact owner/revision deletion.
  // A later R2 error must not report the already removed records as undeleted.
  // Disposable live-buffer cleanup runs after the response; the committed
- // journal survives a storage failure and recordings are deliberately kept.
- return {revision,updatedAt:at,state:plan.state,searchCooldown:liveSearchCooldown(plan.state.discovery?.lastSearch.at),cleanupPending:0,message:'Application records deleted. Private videos are kept in Settings → Private videos until you delete them there. Your original CV files remain saved.'};
+ // journal survives a storage failure and all associated videos are removed.
+ return {revision,updatedAt:at,state:plan.state,searchCooldown:liveSearchCooldown(plan.state.discovery?.lastSearch.at),cleanupPending:0,message:'Application records deleted. Associated videos are being removed. Your original CV files remain saved.'};
 }
 export function sourceSecrets(){const value=(env as unknown as Record<string,string|undefined>).RECRUITEE_BOARD_TOKENS;if(!value)return {};try{const parsed=JSON.parse(value);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return {};return{recruitee:Object.fromEntries(Object.entries(parsed).filter(([board,token])=>/^[a-z0-9][a-z0-9-]{0,79}$/.test(board)&&typeof token==='string'&&token.length<=2000&&!/[\r\n]/.test(token)) as [string,string][])};}catch{return {};}}
 export async function discoverJobs(user:Identity,expected:number,settings:unknown,source:Activity['source']) {
@@ -231,7 +235,7 @@ export async function deleteAccount(user:Identity,expected:number){
 }
 export function ownedFile(state: State, id: string): Attachment { const file = state.attachments.find(item=>item.id===id); if(!file) throw new DomainError('File not found in your workspace.',404); return file; }
 export function response(value: unknown, status = 200) { return Response.json(value,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}); }
-export function failure(error: unknown) { if(error instanceof SearchCooldownError){const result=response({error:error.message,searchCooldown:error.cooldown},429);result.headers.set('Retry-After',String(Math.ceil(error.cooldown.remainingMs/1000)));return result;} if(error instanceof DomainError) return response({error:error.message},error.status); console.error('CyberApply request failed',error instanceof Error?error.name:'unknown'); return response({error:'The operation could not be completed. Your saved work has been retained.'},500); }
+export function failure(error: unknown) { if(error instanceof SearchCooldownError){const result=response({error:error.message,searchCooldown:error.cooldown},429);result.headers.set('Retry-After',String(Math.ceil(error.cooldown.remainingMs/1000)));return result;} if(error instanceof DomainError) return response({error:error.message},error.status);const code=storageFailureCode(error);console.error('CyberApply request failed',error instanceof Error?error.name:'unknown',code);return response({error:code==='storage_busy'?'Storage is busy. Your saved work is unchanged; let the connection settle, then check the application list before retrying deletion.':code==='storage_limit'?'The storage service reached a limit. Your saved work is retained.':code==='storage_unavailable'?'Storage is temporarily unavailable. Your saved work is retained; check the application list before retrying deletion.':'The operation could not be completed. Your saved work has been retained.',code},code==='unexpected_error'||code==='storage_row_limit'?500:503); }
 
 export async function requestLocationChoiceCapture(user:Identity,expected:number,applicationId:string,cityQuery:string){
  const current=await load(user);if(current.revision!==expected)throw new DomainError('Your workspace changed. Reload before reading menus.',409);

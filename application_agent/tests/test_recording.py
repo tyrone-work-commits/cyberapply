@@ -66,7 +66,7 @@ class RecordingTests(unittest.TestCase):
    with patch('application_agent.runner.upload_recording',return_value={'saved':True}) as upload:flush_pending('https://site.example','ca2.owner.secret');self.assertEqual(upload.call_count,1)
    self.assertFalse(list(Path(directory).glob('*.mp4')));self.assertFalse(list(Path(directory).glob('*.media.json')))
    self.assertTrue(all(args.args[2]=='/api/application-agent/recording-status' for args in call.call_args_list))
- def test_recording_failure_never_replays_application_or_changes_result(self):
+ def test_runner_does_not_create_recordings_or_replay_application(self):
   from types import SimpleNamespace
   calls=[];task={'requestId':'fixture','claimId':'claim'}
   def call(site,token,path,data=None,**kwargs):
@@ -76,10 +76,10 @@ class RecordingTests(unittest.TestCase):
    if '/cv?' in path:return b'fictional CV'
    return {}
   watch=SimpleNamespace(recording_info={'duration':2,'partial':False},recording=None,close=lambda:None,cleanup_recording=lambda:None)
-  with patch('application_agent.recording_delivery.RecordingDelivery') as delivery,patch('application_agent.recording_delivery.flush_pending'),patch('application_agent.runner.call_site',side_effect=call),patch('application_agent.live_watch.LiveWatch',return_value=watch),patch('application_agent.runner.execute_application',return_value={'status':'needs_attention','message':'Fixture only'}) as execute,patch('application_agent.login_sessions.LoginSessions'):
+  with patch('application_agent.recording_delivery.RecordingDelivery') as delivery,patch('application_agent.recording_delivery.flush_pending') as flush,patch('application_agent.runner.call_site',side_effect=call),patch('application_agent.live_watch.LiveWatch',return_value=watch) as live,patch('application_agent.runner.execute_application',return_value={'status':'needs_attention','message':'Fixture only'}) as execute,patch('application_agent.login_sessions.LoginSessions'):
    delivery.return_value.finish.side_effect=lambda *_:self.assertTrue(any(path.endswith('/result') for path,_ in calls))
-   self.assertTrue(run_once('https://site.example','ca2.owner.secret'));self.assertEqual(execute.call_count,1);self.assertEqual(delivery.return_value.finish.call_count,1)
-  results=[body for path,body in calls if path.endswith('/result')];self.assertEqual(len(results),1);self.assertEqual(results[0]['status'],'needs_attention')
+   self.assertTrue(run_once('https://site.example','ca2.owner.secret'));self.assertEqual(execute.call_count,1);delivery.assert_not_called();flush.assert_not_called();self.assertFalse(live.call_args.kwargs['record'])
+  results=[body for path,body in calls if path.endswith('/result')];self.assertEqual(len(results),1);self.assertEqual(results[0]['status'],'needs_attention');self.assertEqual(results[0]['report']['recording']['capture'],'disabled')
 
  def test_finished_upload_pending_version_is_reconciled_after_last_media_upload(self):
   import json

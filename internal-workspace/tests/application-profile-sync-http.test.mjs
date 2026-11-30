@@ -14,6 +14,7 @@ const event=(event,extra={})=>call(workerHandoff,{method:'POST',headers:worker,b
 eq((await event('begin',{profileSyncVersion:1,persistent:true,kind:'question',questions:['Which of the following best describes you?'],challengeHosts:[]})).status,200);
 await act({type:'complete_onboarding',fullName:'Fictional Sync Applicant',headline:'SOC analyst',targetRole:'SOC Analyst',city:'New City'});
 eq((await call(syncPath+query)).data.sync.outOfSync,true);
+const batchBefore=(await call('/api/workspace')).data.revision,batch=await call(syncPath+'?all=1');eq(batch.status,200);eq(Object.keys(batch.data.items),[task.requestId]);eq(batch.data.items[task.requestId].outOfSync,true);eq((await call('/api/workspace')).data.revision,batchBefore);eq((await call(syncPath+'?all=1',{headers:{}})).status,401);eq((await call(syncPath+'?all=1',{headers:{'oai-authenticated-user-id':owner+'-batch-other','oai-authenticated-user-email':'other@example.test'}})).data.items,{});
 eq((await call(syncPath+query)).data.sync.state,'pending');
 const automatic=(await call(workerSync+query+'&claimId='+task.claimId,{headers:worker})).data;eq(automatic.applicantProfile.city,'New City');eq(automatic.sync.state,'pending');
 eq((await call(syncPath+query,{headers:{}})).status,401);eq((await call(syncPath+query,{headers:{'oai-authenticated-user-id':owner+'-other','oai-authenticated-user-email':'other@example.test'}})).status,404);
