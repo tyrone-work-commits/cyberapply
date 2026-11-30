@@ -4,6 +4,12 @@ Source: the user's 28-page Cyber Apply Upgrade Plan PDF. It describes the retire
 
 ## Ordered checkpoints
 
+### 30 November 2026 — Live Approve and save continuation test
+
+At the user's request, tested the first Abnormal Tech Lead Manager application on hosted v238. The visible answer form had returned to blank/unselected ordinary fields and an unchecked approval box; no successful save had existed. Used only six confirmed Account Profile-derived answers, leaving unknown employment/demographic answers and the malformed saved postal code untouched. Clicked Approve and save once. Revision 1072 recorded six approved answers; the same application was claimed at revision 1073, and the paired native runner filled the employer form before pausing at revision 1074.
+
+The fresh employer-form report matches all six confirmed values, including actual selected dropdown options: five are marked `user_confirmed`, with the phone-country answer correctly sourced from Edit Profile. The chosen original CV upload was accepted. All six answers are present in Answers library; existing same-question consolidation changed current library rows from 94 to 92, retaining prior history rather than purging versions. The other nine applications, original CV metadata and profile remain unchanged. The current pause is for seven unanswered items: postal code, current employer, current/prior Abnormal employment, gender, Hispanic/Latino and veteran choices. The saved US postal value is four digits and was not guessed or silently corrected. The question section is open with those inputs highlighted and saved values retained. Zero agent Continue/Submit clicks and no possible-delivery evidence were reported; final Submit remains manual. No code or runner configuration was changed, and no unrelated tests were rerun. This verifies live save, queue, worker pickup and actual form entry; it does not claim a completed application or employer receipt.
+
 ### 30 November 2026 — Separate workspace records with lossless migration
 
 Added the owner-scoped `cyber_workspace_records` table through generated, schema-only D1 migration 0008 (including its Drizzle snapshot/journal). Vacancies, applications, drafts, individual library entries and archived applications/drafts now have independent immutable versions; the current workspace and new saved revisions contain a smaller ordered index. Unchanged records reuse their version instead of copying the whole workspace into every historical row. Original CV files and recording objects remain in the same private R2 locations.
