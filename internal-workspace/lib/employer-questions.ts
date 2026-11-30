@@ -1,5 +1,39 @@
 import {employerChoiceCatalog} from './employer-location-choices';
+import {gzipSync,gunzipSync,strToU8,strFromU8} from 'fflate';
 import type {State,ApplicationRequest} from './cyber-domain';
+// The persisted JSON row stays below D1's row limit. Compress only large,
+// self-contained duplicate/source material; live state and exports stay expanded.
+// Keep the editable library and application IDs/status/answers as ordinary JSON
+// so owner-scoped SQL deletion and history redaction retain their existing paths.
+const STORAGE_TAG='cyberapply-gzip-v1',MAX_EXPANDED_BYTES=8_000_000;
+const jsonBytes=(value:unknown)=>strToU8(JSON.stringify(value)).length;
+function compactValue(value:unknown){
+ const text=JSON.stringify(value),bytes=strToU8(text);if(bytes.length<4096)return value;
+ const compressed=gzipSync(bytes),data=Array.from(compressed,byte=>String.fromCharCode(byte)).join('');
+ const packed={format:STORAGE_TAG,bytes:bytes.length,data:btoa(data)};
+ return jsonBytes(packed)<bytes.length?packed:value;
+}
+export function workspaceStorageJson(state:State){
+ if(jsonBytes(state)>MAX_EXPANDED_BYTES)throw new Error('Workspace content exceeds its bounded storage capacity. Existing records are unchanged.');
+ const application=(item:ApplicationRequest)=>item.applicantProfile?.employerQuestions?{...item,applicantProfile:{...item.applicantProfile,employerQuestions:compactValue(item.applicantProfile.employerQuestions)}}:item;
+ return JSON.stringify({...state,jobs:state.jobs.map(job=>({...job,description:compactValue(job.description)})),applications:state.applications?.map(application),...(state.applicationArchive?{applicationArchive:{...state.applicationArchive,applications:state.applicationArchive.applications.map(application)}}:{})});
+}
+/** Decode only known persistence fields. Never treat applicant text as metadata. */
+export function expandWorkspaceStorage<T extends State>(input:T):T{
+ const state=structuredClone(input);let expanded=0;
+ function expand(value:unknown){
+  if(!value||typeof value!=='object'||Array.isArray(value)||(value as {format?:unknown}).format!==STORAGE_TAG)return value;
+  const p=value as {bytes:number;data:string};
+  if(!Number.isSafeInteger(p.bytes)||p.bytes<0||(expanded+=p.bytes)>MAX_EXPANDED_BYTES||typeof p.data!=='string'||p.data.length>2_400_000||!/^[A-Za-z0-9+/]*={0,2}$/.test(p.data))throw new Error('Invalid compact workspace record. Existing records are unchanged.');
+  const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0));
+  if(bytes.length<18||new DataView(bytes.buffer).getUint32(bytes.length-4,true)!==p.bytes)throw new Error('Invalid compact workspace size.');
+  const decoded=gunzipSync(bytes,{out:new Uint8Array(p.bytes)});if(decoded.length!==p.bytes)throw new Error('Invalid compact workspace content.');
+  return JSON.parse(strFromU8(decoded));
+ }
+ for(const job of state.jobs){const description=expand(job.description);if(typeof description!=='string')throw new Error('Invalid stored vacancy description.');job.description=description;}
+ for(const app of [...(state.applications||[]),...(state.applicationArchive?.applications||[])])if(app.applicantProfile?.employerQuestions){const questions=expand(app.applicantProfile.employerQuestions);if(!Array.isArray(questions))throw new Error('Invalid stored answer snapshot.');app.applicantProfile.employerQuestions=questions;}
+ return state;
+}
 export type EmployerQuestion={id:string;question:string;fieldType:string;answer:string;source:'cv'|'cv_and_job'|'edit_profile'|'user'|'missing';evidence:string;status:'answered'|'needs_details';jobSpecific:boolean;jobId:string;originRequestId?:string;cvSha256?:string;updatedAt:string;lastUsedAt?:string;options:string[];multiple?:boolean;optionsTruncated?:boolean;optionsCompany?:string;optionsJobId?:string;optionsCheckedAt?:string;jobTitle?:string;company?:string;aiDraft?:boolean;generationNote?:string;reusePolicy?:'exact_question'|'job_only'|'manual_only'};
 export const isAutomationCheck=(question:string,choices:string[]=[])=>[question,...choices].some(text=>/\b(?:are you (?:a |an )?(?:human|robot|bot)|i am (?:a |an )?(?:human|ai|robot|bot|automated program)|(?:verify|confirm|prove) (?:that )?you(?: are|'re) (?:a )?human|captcha)\b/i.test(text));
 export const questionNeedsDirectFacts=(q:string)=>/\b(?:consent|agree|accept|acknowledg|attest|certify|privacy|terms|permission|authori[sz]|visa|sponsor|citizen|nationality|right to work|salary|compensation|wage|clearance|criminal|convict|gender|race|ethnic|religion|disabil|veteran|birth|age|password|captcha|verification|security code)\w*\b/i.test(q);
@@ -31,8 +65,10 @@ export function rememberConfirmedEmployerAnswers(state:State,request:Application
   delete item.generationNote;
   bank=[item,...bank.filter(row=>!matches.includes(row))];
  }
- const bytes=(value:unknown)=>new TextEncoder().encode(JSON.stringify(value)).length;
- if(bytes(state)-bytes(prior)+bytes(bank)>1650000)return false;
+ // Judge the actual persisted representation, not repeated expanded snapshots.
+ // The final domain serializer independently enforces D1's 1.8 MB row ceiling.
+ const next={...state,accountProfile:{...state.accountProfile,employerQuestions:bank}};
+ if(strToU8(workspaceStorageJson(next)).length>1_780_000)return false;
  state.accountProfile.employerQuestions=bank;return true;
 }
 const key=employerQuestionKey;
@@ -43,7 +79,7 @@ export function rememberEmployerQuestions(state:State,request:ApplicationRequest
  const unresolved=(Array.isArray(report.unresolved)?report.unresolved:[]) as Record<string,unknown>[];
  const questions=(Array.isArray(report.questions)?report.questions:[...answers,...unresolved]) as Record<string,unknown>[];
  const bytes=(value:unknown)=>new TextEncoder().encode(JSON.stringify(value)).length;
- const budget=1650000-bytes(state)+bytes(prior);let used=bytes(bank),saved=0,omitted=0;
+ const budget=1_650_000-strToU8(workspaceStorageJson(state)).length+bytes(prior);let used=bytes(bank),saved=0,omitted=0;
  const job=state.jobs.find(job=>job.id===request.jobId);
  for(const row of questions){
   const question=String(row.question||'').trim(),fieldType=String(row.field_type||'text');

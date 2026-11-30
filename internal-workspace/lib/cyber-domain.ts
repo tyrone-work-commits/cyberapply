@@ -5,7 +5,7 @@ import type { JobSource, JobSearch, DiscoveryReport } from './job-catalog';
 import { extractCandidateFacts } from './candidate-facts';
 import { coverLetter } from './cover-letter';
 import { CANDIDATE_FACTS_ENABLED } from './features';
-import {parseMultipleAnswer,manualAnswerOnly,employerQuestionKey,answerControlGroup,draftEmployerProse,openEndedQuestion,rememberConfirmedEmployerAnswers,type EmployerQuestion} from './employer-questions';
+import {workspaceStorageJson,expandWorkspaceStorage,parseMultipleAnswer,manualAnswerOnly,employerQuestionKey,answerControlGroup,draftEmployerProse,openEndedQuestion,rememberConfirmedEmployerAnswers,type EmployerQuestion} from './employer-questions';
 
 // Legacy appearance metadata stays in saved records; the UI uses one fixed palette.
 export type Theme = 'paper' | 'midnight' | 'ocean' | 'forest' | 'ember';
@@ -50,7 +50,7 @@ export function applicationPolicyIssue(state:State,job:Job,cvText:string,at:stri
 // Check UTF-8 bytes rather than UTF-16 characters, in both optimistic and saved writes.
 export const MAX_WORKSPACE_BYTES = 1_800_000;
 export function workspacePayload(state:State):string {
-  const payload=JSON.stringify(state);
+  const payload=workspaceStorageJson(state);
   if(new TextEncoder().encode(payload).byteLength>MAX_WORKSPACE_BYTES)throw new DomainError('Your workspace storage is full. No new choice was saved. Your saved work is unchanged; storage maintenance is needed before another application can be added.',413);
   return payload;
 }
@@ -351,7 +351,7 @@ export function reduceAction(before: State, action: Action, source: Activity['so
     request.confirmedAnswers=[...combined.values()].slice(-200);request.status='needs_action';delete request.agentAuthorizedAt;
     const remembered=supplied.map(answer=>{const entry=questions.find(q=>q.question===answer.question)!,choices=applicationQuestionChoices(request,entry,state.accountProfile?.employerQuestions||[]);return {...answer,fieldType:choices.isCheckbox?'checkbox':choices.isDropdown?(entry.field_type==='select'?'select':'combobox'):String(entry.field_type||'text'),options:choices.options,multiple:choices.multiple,optionsTruncated:choices.truncated};});
     request.answerSave={at,count:action.answers.length};
-    if(!rememberConfirmedEmployerAnswers(state,request,remembered,at))throw new DomainError('Your saved answers exceed the workspace size limit. Shorten answers or remove unused library entries, then save again.',409);
+    if(!rememberConfirmedEmployerAnswers(state,request,remembered,at))throw new DomainError('Your workspace has reached its safe storage size limit. No answers were saved; your CV, answers library and applications are unchanged. Storage maintenance is required.',409);
     message='Answers saved to this application and Answers library. Future matching questions can reuse them; verification and employer consent remain reference-only. No application was queued or submitted.';
     if(action.continueAgent){
       if(applicationVerificationQuestions(request,state.accountProfile.employerQuestions||[]).length&&!canPrepareApplicationVerification(request,state.accountProfile.employerQuestions||[])){
@@ -434,7 +434,7 @@ export function analyzeResume(profile: Profile, at = new Date().toISOString()): 
 export const connectionStatus = { jobDiscovery: {greenhouse:'available',lever:'available',method:'public_employer_boards',refresh:'on_request'}, applicationSubmission: 'browser_runner_required', automaticApplications: false, message: 'Connect the new CV application agent in Settings and keep its browser runner open. Requests become Applied only after a confirmation is reported.' } as const;
 
 export function liveState(input: State): State {
-  const state = structuredClone(input) as State & {demo?: boolean; submissions?: unknown};
+  const state = expandWorkspaceStorage(input) as State & {demo?: boolean; submissions?: unknown};
   delete state.demo; delete state.submissions;
   if(state.accountProfile)delete (state.accountProfile as AccountProfile & {yearsExperience?:unknown}).yearsExperience;
   delete (state as State & {receiptChecksEnabled?:boolean}).receiptChecksEnabled;

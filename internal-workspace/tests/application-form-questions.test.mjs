@@ -86,7 +86,7 @@ test('long reviewed answers are retained without truncation and remain editable 
 });
 test('failed validation or library quota cannot partially save answers or silently drop library entries',()=>{
  const s=emptyState();s.applications=[fixture()];const before=structuredClone(s);assert.throws(()=>saveAnswers(s,[{question:'Why this role?',value:'Valid text'},{question:'Preferred shift?',value:'Unavailable'}]),/captured/);assert.deepEqual(s,before);
- s.profile.resumeText='x'.repeat(1650000);const full=structuredClone(s);assert.throws(()=>saveAnswers(s,[{question:'Why this role?',value:'Reviewed'}]),/size limit/);assert.deepEqual(s,full);
+ s.profile.resumeText='x'.repeat(1790000);const full=structuredClone(s);assert.throws(()=>saveAnswers(s,[{question:'Why this role?',value:'Reviewed'}]),/size limit/);assert.deepEqual(s,full);
  delete s.accountProfile;assert.throws(()=>saveAnswers(s,[{question:'Why this role?',value:'Reviewed'}]),/Account Profile/);
 });
 
