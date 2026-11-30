@@ -68,17 +68,28 @@ export async function refreshEmployerQuestionChoices(user:Identity,expected:numb
 }
 
 export async function refreshApplicationQuestionChoices(user:Identity,expected:number,applicationId:string){
- const current=await load(user);
- if(current.revision!==expected)throw new DomainError('Your workspace changed. Reload before refreshing choices.',409);
- const application=current.state.applications?.find(a=>a.id===applicationId),job=current.state.jobs.find(j=>j.id===application?.jobId);
- if(!application||!job)throw new DomainError('The original application and vacancy are no longer available.',404);
- if(application.status==='processing')throw new DomainError('Wait for the active agent report before refreshing choices.',409);
- if(Date.now()-Date.parse(String(application.report?.optionsRefreshedAt||''))<15000)throw new DomainError('These employer choices were just refreshed. Wait a few seconds before checking again.',429);
- const at=new Date().toISOString(),rows=await fetchEmployerQuestions(job);
- let message=mergeApplicationQuestionChoices(current.state,applicationId,rows,at);
- if(queueMissingLocationChoices(current.state,applicationId,at,true))message+=' The background agent will read the missing employer menus without restarting this application.';
- application.report={...application.report,optionsRefreshedAt:at};
- return {...await save(user,expected,current.state,'refresh_application_question_choices'),message};
+ const initial=await load(user);
+ if(expected>initial.revision)throw new DomainError('Reload your workspace before refreshing choices.',409);
+ const original=initial.state.applications?.find(a=>a.id===applicationId),job=initial.state.jobs.find(j=>j.id===original?.jobId);
+ if(!original||!job)throw new DomainError('The original application and vacancy are no longer available.',404);
+ if(original.status==='processing')throw new DomainError('Wait for the active agent report before refreshing choices.',409);
+ const rows=await fetchEmployerQuestions(job);
+ // The request contains no applicant answers. Merge only newly read metadata
+ // into the latest owner record, so heartbeat/menu updates cannot erase edits
+ // or force a full-page reload of the user's unsaved answer form.
+ for(let attempt=0;attempt<3;attempt++){
+  const current=await load(user),application=current.state.applications?.find(a=>a.id===applicationId),latestJob=current.state.jobs.find(j=>j.id===application?.jobId);
+  if(!application||!latestJob)throw new DomainError('The original application and vacancy are no longer available.',404);
+  if(application.jobId!==original.jobId||JSON.stringify(latestJob.source)!==JSON.stringify(job.source))throw new DomainError('This vacancy source changed. Reload before reading its menus.',409);
+  if(application.status==='processing')throw new DomainError('Wait for the active agent report before refreshing choices.',409);
+  if(Date.now()-Date.parse(String(application.report?.optionsRefreshedAt||''))<15000)throw new DomainError('These employer choices were just refreshed. Wait a few seconds before checking again.',429);
+  const at=new Date().toISOString();let message=mergeApplicationQuestionChoices(current.state,applicationId,rows,at);
+  if(queueMissingLocationChoices(current.state,applicationId,at,true))message+=' The background agent will read the missing employer menus without restarting this application.';
+  application.report={...application.report,optionsRefreshedAt:at};
+  try{return {...await save(user,current.revision,current.state,'refresh_application_question_choices'),message};}
+  catch(error){if(error instanceof DomainError&&error.status===409&&attempt<2)continue;throw error;}
+ }
+ throw new DomainError('The employer choices could not be saved. Your answers remain unchanged.',409);
 }
 
 export async function applicationCleanupStatus(user:Identity){
