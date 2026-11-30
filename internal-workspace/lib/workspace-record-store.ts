@@ -90,7 +90,6 @@ export function deleteWorkspaceRecordStatements(db:D1Database,owner:string,token
  const list=[
   db.prepare(`DELETE FROM cyber_workspace_records WHERE owner_id=? AND kind IN ('application','archived_application') AND id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(owner,JSON.stringify(ids),owner,token),
   db.prepare(`DELETE FROM cyber_workspace_records WHERE owner_id=? AND kind IN ('draft','archived_draft') AND id IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(owner,JSON.stringify(draftIds),owner,token),
-  db.prepare(`DELETE FROM cyber_workspace_records WHERE owner_id=? AND kind='answer' AND json_extract(payload,'$.originRequestId') IN (SELECT value FROM json_each(?)) AND ${guard}`).bind(owner,JSON.stringify(ids),owner,token),
  ];
  if(legacy)list.push(db.prepare(`UPDATE cyber_workspace_records SET payload=json_remove(json_set(payload,'$.candidate.reviewed',json('false')),'$.candidate.currentSalary','$.candidate.totalExperienceYears','$.candidate.cybersecurityExperienceYears') WHERE owner_id=? AND kind IN ('application','archived_application') AND ${guard}`).bind(owner,owner,token));
  return list;

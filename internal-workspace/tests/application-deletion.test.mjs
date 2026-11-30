@@ -46,5 +46,5 @@ test('a processing application blocks the entire selected deletion and an archiv
 test('selected deletion retains unrelated applications, reusable answers and drafts',()=>{
  const before=fixture();before.accountProfile.employerQuestions=[{id:'one-answer',originRequestId:'request-one'},{id:'two-answer',originRequestId:'request-two'}];
  const p=deletionPlan(before,'selected',undefined,false,undefined,['request-one']);
- assert.deepEqual(p.state.applications.map(x=>x.id),['request-two']);assert.deepEqual(p.state.drafts.map(x=>x.id),['draft-two']);assert.deepEqual(p.state.accountProfile.employerQuestions,[before.accountProfile.employerQuestions[1]]);
+ assert.deepEqual(p.state.applications.map(x=>x.id),['request-two']);assert.deepEqual(p.state.drafts.map(x=>x.id),['draft-two']);assert.deepEqual(p.state.accountProfile.employerQuestions,before.accountProfile.employerQuestions);
 });
