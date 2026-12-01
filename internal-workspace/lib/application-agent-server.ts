@@ -20,7 +20,7 @@ import { env } from 'cloudflare:workers';
 import { z } from 'zod';
 import { DomainError, record, type State } from './cyber-domain';
 import { identity, load, save, files, response, failure, type Identity } from './cyber-store';
-import { activeClaim, claimApplication, completeApplication, assertApplicationProfileCurrent, assertApplicationAuthorizationCurrent } from './application-agent-state';
+import { activeClaim, claimApplication, completeApplication, renewApplicationClaim, resultDeliverySeen, assertApplicationProfileCurrent, assertApplicationAuthorizationCurrent } from './application-agent-state';
 import { runnerPresence, type PresenceRow } from './agent-presence';
 import {watchStorageKeys,VIDEO_SLOTS} from './agent-watch-storage';
 import { extractResume } from './resume-extraction';
@@ -64,7 +64,7 @@ async function original(user:Identity&{agentHash:string},requestId:string,claimI
   return {current,item,file,bytes,coverBytes};
 }
 const claimBody=z.object({requestId:z.string().max(300),claimId:z.string().uuid()}).strict();
-const resultBody=claimBody.extend({status:z.enum(['applied','needs_attention','uncertain','failed']),message:z.string().trim().min(1).max(1500),receipt:z.string().max(1500).optional(),evidence:z.object({url:z.string().max(2000),text:z.string().trim().min(1).max(3000)}).strict().optional(),report:z.record(z.string(),z.unknown()).optional()}).strict();
+const resultBody=claimBody.extend({deliveryId:z.string().uuid().optional(),status:z.enum(['applied','needs_attention','uncertain','failed']),message:z.string().trim().min(1).max(1500),receipt:z.string().max(1500).optional(),evidence:z.object({url:z.string().max(2000),text:z.string().trim().min(1).max(3000)}).strict().optional(),report:z.record(z.string(),z.unknown()).optional()}).strict();
 
 export async function manualSubmitOwner(request:Request){try{
  const user=await identity(request),url=new URL(request.url);
@@ -321,7 +321,7 @@ export async function claim(request:Request){try{
         const bytes=new Uint8Array(await object.arrayBuffer()),extracted=await extractResume(bytes,file.name);
         if(item.coverLetter&&capability?.coverLetterVersion!==1)throw new Error('cover_letter_runner_update');
         item.cvSha256=await digest(bytes);
-        task={requestId:item.id,claimId:item.claim!.id,profileAnswersVersion:5,manualSubmitVersion:4,applicantProfile:item.applicantProfile,job:{id:job.id,title:job.title,company:job.company,description:job.description,url:job.url,applyUrl:job.applyUrl,location:job.location,source:job.source},cv:{id:file.id,name:file.name,type:file.type,sha256:item.cvSha256,text:extracted.text},confirmedAnswers:item.confirmedAnswers||[],...(item.coverLetter?{coverLetter:{text:item.coverLetter.text,name:item.coverLetter.name,type:item.coverLetter.type,sha256:item.coverLetter.sha256,version:item.coverLetter.version}}:{}),expiresAt:item.claim!.expiresAt};
+        task={requestId:item.id,claimId:item.claim!.id,resultDeliveryVersion:1,claimHeartbeatVersion:1,profileAnswersVersion:5,manualSubmitVersion:4,applicantProfile:item.applicantProfile,job:{id:job.id,title:job.title,company:job.company,description:job.description,url:job.url,applyUrl:job.applyUrl,location:job.location,source:job.source},cv:{id:file.id,name:file.name,type:file.type,sha256:item.cvSha256,text:extracted.text},confirmedAnswers:item.confirmedAnswers||[],...(item.coverLetter?{coverLetter:{text:item.coverLetter.text,name:item.coverLetter.name,type:item.coverLetter.type,sha256:item.coverLetter.sha256,version:item.coverLetter.version}}:{}),expiresAt:item.claim!.expiresAt};
       }catch(error){item.status='needs_attention';item.result={at:new Date().toISOString(),message:error instanceof Error&&error.message==='cover_letter_runner_update'?'Update your browser runner to use the reviewed cover-letter attachment. No employer submission was started.':'The chosen CV or reviewed cover letter could not be read. Check the saved materials before continuing.'};}
     }
     try{await save(user,current.revision,current.state,'application_agent_claim');return response({task});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}
@@ -340,14 +340,38 @@ export async function authorize(request:Request){try{
   const inspect=currentHandoff(item)?.state==='opening';
   await original(user,body.requestId,body.claimId,inspect);return response({authorized:true});
 }catch(error){return failure(error);}}
+export async function claimHeartbeat(request:Request){try{
+ const user=await worker(request),body=claimBody.parse(await json(request));
+ for(let attempt=0;attempt<3;attempt++){
+  const current=await load(user);stillConnected(current.state,user);
+  const changed=renewApplicationClaim(current.state,body.requestId,body.claimId);
+  const expiresAt=current.state.applications!.find(item=>item.id===body.requestId)!.claim!.expiresAt;
+  if(!changed)return response({received:true,expiresAt});
+  try{await save(user,current.revision,current.state,'application_claim_heartbeat');return response({received:true,expiresAt});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}
+ }
+ throw new DomainError('Reporting connection is busy. No application was restarted.',409);
+}catch(error){return failure(error);}}
 export async function result(request:Request){try{
-  const user=await worker(request),body=resultBody.parse(await json(request));
-  for(let attempt=0;attempt<3;attempt++){
-    const current=await load(user);stillConnected(current.state,user);const existing=current.state.applications?.find(a=>a.id===body.requestId);if(existing?.claim?.id===body.claimId&&existing.status==='applied'&&existing.manualSubmission?.state==='confirmed'&&existing.result?.evidence&&existing.manualSubmission.receipt){if(body.report){existing.report=mergeManualReport(existing.report,body.report);existing.report.manual_submission={...(existing.report.manual_submission as object),state:'confirmed'};rememberEmployerQuestions(current.state,existing,body.report,new Date().toISOString());await save(user,current.revision,current.state,'manual_submit_report');}return response({recorded:true});}if(existing?.claim?.id===body.claimId&&existing.manualSubmission?.state==='closed_before_submit'&&closedBeforeSubmit(existing))return response({recorded:true});if(existing?.claim?.id===body.claimId&&existing.status==='uncertain'&&existing.manualSubmission?.state==='cancelled')return response({recorded:true});completeApplication(current.state,body);
-    queueMissingLocationChoices(current.state,body.requestId);
-    try{await save(user,current.revision,current.state,'application_agent_result');return response({recorded:true});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}
+ const user=await worker(request),body=resultBody.parse(await json(request));
+ const deliveryHash=body.deliveryId?await digest(new TextEncoder().encode(JSON.stringify(body))):undefined;
+ for(let attempt=0;attempt<3;attempt++){
+  const current=await load(user);stillConnected(current.state,user);
+  const existing=current.state.applications?.find(a=>a.id===body.requestId);
+  if(body.deliveryId&&resultDeliverySeen(existing,body.claimId,body.deliveryId,deliveryHash!))return response({recorded:true});
+  if(existing?.claim?.id===body.claimId&&existing.status==='applied'&&existing.manualSubmission?.state==='confirmed'&&existing.result?.evidence&&existing.manualSubmission.receipt){
+   if(body.report){existing.report=mergeManualReport(existing.report,body.report);existing.report.manual_submission={...(existing.report.manual_submission as object),state:'confirmed'};rememberEmployerQuestions(current.state,existing,body.report,new Date().toISOString());}
+   if(body.deliveryId)existing.claim!.resultDelivery={id:body.deliveryId,hash:deliveryHash!};
+   if(body.report||body.deliveryId){try{await save(user,current.revision,current.state,'manual_submit_report');}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}}
+   return response({recorded:true});
   }
-  throw new DomainError('Outcome was not saved. Check the employer; do not resubmit.',409);
+  if(existing?.claim?.id===body.claimId&&existing.manualSubmission?.state==='closed_before_submit'&&closedBeforeSubmit(existing))return response({recorded:true});
+  if(existing?.claim?.id===body.claimId&&existing.status==='uncertain'&&existing.manualSubmission?.state==='cancelled')return response({recorded:true});
+  const completed=completeApplication(current.state,body);
+  if(body.deliveryId)completed.claim!.resultDelivery={id:body.deliveryId,hash:deliveryHash!};
+  queueMissingLocationChoices(current.state,body.requestId);
+  try{await save(user,current.revision,current.state,'application_agent_result');return response({recorded:true});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}
+ }
+ throw new DomainError('Outcome metadata could not be saved yet. No employer action will be replayed.',503);
 }catch(error){return failure(error);}}
 
 // Metadata-only overflow delivery while the exact original claim is still active.

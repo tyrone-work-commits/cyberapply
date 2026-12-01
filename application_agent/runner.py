@@ -175,7 +175,9 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
         if sys.platform=='win32':
             from .login_sessions import LoginSessions
             sessions=LoginSessions(site,token.split('.')[1])
-        result = execute_application(task, cv_bytes, submit=submit, allowed_hosts=allowed_hosts, before_submit=authorize,
+        from .claim_heartbeat import ClaimHeartbeat
+        with ClaimHeartbeat(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=8),task):
+            result = execute_application(task, cv_bytes, submit=submit, allowed_hosts=allowed_hosts, before_submit=authorize,
                                      browser_channel=None if browser_channel=='chromium' else browser_channel,
                                      session_store=sessions,interactive_login=submit,live_watch=watch,cover_letter_bytes=cover_letter_bytes,verification_handler=handoff,browser_window=BrowserWindow(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=4),task) if submit else None,manual_submit_handler=ManualSubmit(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=8),task,**({'notify':None} if background_notifications else {})) if submit else None)
     except Exception:
@@ -184,7 +186,7 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
         if watch:
             try:watch.close()
             except Exception:pass
-    # This result POST is never automatically retried: retain the claim if delivery is uncertain.
+    # Only identified outcome metadata can be recovered; employer actions are never replayed.
     if len(json.dumps(result.get('report',{}))) > 55000:
         report=result['report']
         memory=deliver_questions(site,token,task,report,site_access_token)
@@ -193,11 +195,12 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
                           "recovery":report.get('recovery',{}),"journey":report.get("journey",{}),"manual_submission":report.get("manual_submission",{}),
                           "research":{"note":"Report abbreviated to fit the saved record; no additional answers were invented."}}
         if len(json.dumps(result['report'])) > 55000:
-            result['report']={"note":"Detailed report exceeded the saved record limit.","experience":report.get('experience',{}),"recovery":report.get('recovery',{})}
+            result['report']={"note":"Detailed report exceeded the saved record limit.","experience":report.get('experience',{}),"recovery":report.get('recovery',{}),"journey":report.get("journey",{}),"manual_submission":report.get("manual_submission",{})}
     if 'memory' in locals():result['report']['questionDelivery']=memory
     result.setdefault('report',{})['recording']={'capture':'disabled'}
     try:
-        call_site(site, token, "/api/application-agent/result", {"requestId":task["requestId"],"claimId":task["claimId"],**result}, site_access_token=site_access_token)
+        from .result_delivery import publish_result
+        publish_result(site,token,task,result,lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token))
     finally:
         if watch:watch.cleanup_recording()
     print("Application agent:", result["status"], "â€”", result["message"])

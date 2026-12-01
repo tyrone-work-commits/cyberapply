@@ -8,10 +8,27 @@ for(const name of ['prepared-profile','verification-question','verification-hand
  await writeFile(`.sites-runtime/new-agent-tests/${name}.mjs`,code);
 }
 const {emptyState,reduceAction,retireLocalAgent,actionSchema}=await import('../.sites-runtime/new-agent-tests/cyber-domain.mjs');
-const {claimApplication,activeClaim,completeApplication,assertApplicationProfileCurrent}=await import('../.sites-runtime/new-agent-tests/application-agent-state.mjs');
+const {claimApplication,activeClaim,completeApplication,assertApplicationProfileCurrent,renewApplicationClaim,resultDeliverySeen}=await import('../.sites-runtime/new-agent-tests/application-agent-state.mjs');
 const at='2026-10-28T11:00:00.000Z';
 function fixture(){const s=emptyState();s.attachments=[{id:'cv',key:'owners/test/cv',name:'cv.txt',type:'text/plain',size:100,createdAt:at,textExtracted:true}];s.selectedCvId='cv';s.profile.resumeText='Test Candidate\ncandidate@example.test\nSOC Analyst 2023 - 2025\nInvestigated security alerts.';s.newApplicationAgent={enabled:true,tokenHash:'hash',issuedAt:at,expiresAt:'2026-11-28T11:00:00.000Z'};s.jobs=[{id:'job',title:'SOC Analyst',company:'Test',location:'Nigeria',workMode:'Remote',url:'https://employer.example/jobs/1',description:'Review security alerts and investigate incidents.',skills:[],sample:false,saved:false,disposition:'open',createdAt:at}];return s;}
 const apply=s=>reduceAction(s,{type:'decide_job',jobId:'job',decision:'apply'},'interface',at).state;
+
+test('active claim renewals are bounded metadata and cannot revive expired or foreign runs',()=>{
+ const s=apply(fixture()),item=claimApplication(s,at),original=structuredClone(item);
+ assert.equal(renewApplicationClaim(s,item.id,item.claim.id,'2026-10-28T11:01:00Z'),false);assert.deepEqual(item,original);
+ assert.equal(renewApplicationClaim(s,item.id,item.claim.id,'2026-10-28T11:11:00Z'),true);
+ assert.equal(item.claim.expiresAt,'2026-10-28T11:26:00.000Z');assert.equal(item.status,'processing');assert.deepEqual(item.cv,original.cv);
+ assert.throws(()=>renewApplicationClaim(s,item.id,'foreign','2026-10-28T11:12:00Z'),/unavailable/);
+ assert.throws(()=>renewApplicationClaim(s,item.id,item.claim.id,'2026-10-28T11:27:00Z'),/unavailable/);
+ item.status='uncertain';assert.throws(()=>renewApplicationClaim(s,item.id,item.claim.id,'2026-10-28T11:12:00Z'),/unavailable/);
+});
+
+test('metadata delivery acknowledgments require the exact claim, identifier and report hash',()=>{
+ const s=apply(fixture()),item=claimApplication(s,at);item.claim.resultDelivery={id:'delivery',hash:'saved-hash'};
+ assert.equal(resultDeliverySeen(item,item.claim.id,'delivery','saved-hash'),true);
+ assert.throws(()=>resultDeliverySeen(item,item.claim.id,'delivery','changed-hash'),/different contents/);
+ assert.equal(resultDeliverySeen(item,'foreign','delivery','saved-hash'),false);assert.equal(resultDeliverySeen(undefined,item.claim.id,'delivery','saved-hash'),false);
+});
 test('only an enabled new agent and selected CV queue a new swipe; old token never queues',()=>{let s=apply(fixture());assert.equal(s.applications[0].status,'queued');assert.equal(s.applications[0].agentVersion,2);assert.equal(retireLocalAgent(s).applications[0].status,'queued');const old=fixture();delete old.newApplicationAgent;old.agentPairing={tokenHash:'old',expiresAt:'2030-01-01',issuedAt:at};assert.equal(apply(old).applications[0].status,'needs_action');const noCV=fixture();delete noCV.selectedCvId;assert.equal(apply(noCV).applications[0].reason,'cv_required');});
 test('claims are single-use and Applied requires explicit confirmation evidence',()=>{const s=apply(fixture()),item=claimApplication(s,at);assert.equal(item.status,'processing');assert.equal(claimApplication(s,at),null);const input={requestId:item.id,claimId:item.claim.id,status:'applied',message:'Received'};assert.throws(()=>completeApplication(s,input,at),/confirmation/);completeApplication(s,{...input,receipt:'Application received',evidence:{url:'https://employer.example/thanks',text:'Thank you for applying'}},at);assert.equal(s.applications[0].status,'applied');assert.throws(()=>completeApplication(s,input,at),/unavailable/);});
 test('expired in-flight claim becomes uncertain and cannot silently retry',()=>{let s=apply(fixture());claimApplication(s,at);assert.equal(claimApplication(s,'2026-10-28T11:16:00.000Z'),null);assert.equal(s.applications[0].status,'uncertain');assert.throws(()=>reduceAction(s,{type:'queue_application_agent',applicationId:s.applications[0].id},'interface',at),/known outcome/);});

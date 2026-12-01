@@ -5,6 +5,18 @@ import {rememberEmployerQuestions} from './employer-questions';
 import { DomainError, record, safeJobUrl, applicationProfile, getApplySettings, applicationPolicyIssue, applicationRunsToday, type State } from './cyber-domain';
 
 export const MAX_PARALLEL_APPLICATIONS=10;
+/** Renew only a still-active exact claim; never revive an expired browser. */
+export function renewApplicationClaim(state:State,requestId:string,claimId:string,at=new Date().toISOString()){
+ const item=activeClaim(state,requestId,claimId,at),now=Date.parse(at);
+ if(!manualSession(item)&&!persistentQuestionHandoff(item)&&Date.parse(item.claim!.expiresAt)-now<5*60000){item.claim!.expiresAt=new Date(now+15*60000).toISOString();return true;}
+ return false;
+}
+export function resultDeliverySeen(item:NonNullable<State['applications']>[number]|undefined,claimId:string,id:string,hash:string){
+ const prior=item?.claim?.resultDelivery;
+ if(!prior||item?.claim?.id!==claimId||prior.id!==id)return false;
+ if(prior.hash!==hash)throw new DomainError('This saved report delivery identifier has different contents.',409);
+ return true;
+}
 export function claimApplication(state:State,at=new Date().toISOString(),parallel=false){
   if(!parallel&&state.applications?.some(item=>manualSession(item)||persistentQuestionHandoff(item)))return null;
   for(const item of state.applications||[])if(item.agentVersion===2&&item.status==='processing'&&item.claim&&!manualSession(item)&&!persistentQuestionHandoff(item)&&Date.parse(item.claim.expiresAt)<=Date.parse(at)){
