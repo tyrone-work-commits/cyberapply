@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {agentConnectionActive} from './agent-connection-policy';
 import {applicationWorker} from './application-agent-server';
 import {identity,load,save,files,response,failure} from './cyber-store';
 import {DomainError,record} from './cyber-domain';
@@ -19,14 +20,14 @@ export async function ownerPreparationRecovery(request:Request){try{
   const before=JSON.stringify(item);
   if(input.command==='check'){
    const recovery=beginPreparationRecovery(item,input.checkId,input.claimId);
-   if(recovery.state==='checking'&&(!current.state.newApplicationAgent?.enabled||Date.parse(current.state.newApplicationAgent.expiresAt)<=Date.now())){recovery.state='blocked';recovery.reason='connection_expired';recovery.expiresAt=new Date().toISOString();recovery.message='The application agent connection is expired or disconnected. Check Agent settings before trying recovery again. The original CV, saved answers and submission outcome are unchanged; no form was restarted.';}
+   if(recovery.state==='checking'&&!agentConnectionActive(current.state.newApplicationAgent)){recovery.state='blocked';recovery.reason='connection_expired';recovery.expiresAt=new Date().toISOString();recovery.message='The application agent is disconnected. Check Agent settings before trying recovery again. The original CV, saved answers and submission outcome are unchanged; no form was restarted.';}
   }
   else{
    if(input.confirmation!=='PREPARE_ORIGINAL_UNSENT_APPLICATION')throw new DomainError('Confirm preparation with the original CV and saved answers; final Submit stays manual.',409);
    if(item.preparationRecovery?.id===input.checkId&&item.preparationRecovery.state==='prepared')return response(preparationRecoveryView(item,!!file));
    if(!file||!item.cvSha256)throw new DomainError('The original CV is unavailable. No different CV was selected.',409);
    const stored=await files().get(file.key);if(!stored||await digest(await stored.arrayBuffer())!==item.cvSha256)throw new DomainError('The original CV changed or is unavailable. No preparation was queued.',409);
-   if(!current.state.newApplicationAgent?.enabled||Date.parse(current.state.newApplicationAgent.expiresAt)<=Date.now())throw new DomainError('Connect the application agent in Settings before preparing again.',409);
+   if(!agentConnectionActive(current.state.newApplicationAgent))throw new DomainError('Connect the application agent in Settings before preparing again.',409);
    if(current.state.applications?.some(other=>other.id!==item.id&&(other.jobId===item.jobId||other.sourceUrl===item.sourceUrl)))throw new DomainError('Another saved request exists for this vacancy. No duplicate preparation was queued.',409);
    prepareRecoveredApplication(item,input.checkId,input.claimId);
   }

@@ -4,7 +4,7 @@ import type {State} from './cyber-domain';
 /** Safe capability/presence metadata only: never return pairing hashes or applicant facts. */
 export function connectorStatus(state:State,presence:PresenceRow|null,now=Date.now(),statusAvailable=true){
  const config=state.newApplicationAgent;
- const runnerConfigured=!!config?.enabled&&Date.parse(config.expiresAt)>now;
+ const runnerConfigured=!!config?.enabled;
  const {runnerState,runnerLastSeenAt}=runnerPresence(config,presence,now);
  const runnerOnline=statusAvailable&&runnerConfigured&&['checking','running','working','needs_review'].includes(runnerState);
  return {

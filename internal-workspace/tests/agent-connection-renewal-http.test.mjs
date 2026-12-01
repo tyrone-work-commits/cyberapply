@@ -11,7 +11,7 @@ const pairPath='/api/application-agent/pair',authorize={enabled:true,confirmatio
 eq((await call(pairPath,{body:renew})).status,409);
 await load();await act({type:'complete_onboarding',fullName:'Fictional Renewal Applicant',headline:'Analyst',targetRole:'Cybersecurity'});
 const upload=new FormData();upload.set('revision',String(current.revision));upload.set('file',new File(['Fictional Renewal Applicant\nfictional@example.test\nSecurity alert investigation.'],'fictional-cv.txt',{type:'text/plain'}));eq((await call('/api/files',{body:upload})).status,200);
-const paired=await call(pairPath,{body:authorize});eq(paired.status,200);const worker={Authorization:'Bearer '+JSON.parse(paired.data.token).token};
+const paired=await call(pairPath,{body:authorize});eq(paired.status,200);eq(paired.data.expiresAt,null);const worker={Authorization:'Bearer '+JSON.parse(paired.data.token).token};
 const url='https://fixture.example/'+randomUUID();await act({type:'add_job',title:'Fictional renewal role',company:'Isolated test fixture',location:'Remote',workMode:'Remote',url,description:'Fictional test only.',skills:[]});
 await act({type:'decide_job',jobId:current.state.jobs.find(j=>j.url===url).id,decision:'apply'});
 const task=(await call('/api/application-agent/claim',{headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2,coverLetterVersion:1,parallelApplicationsVersion:1,renewalPauseVersion:1}})).data.task;assert.ok(task);checks++;eq(task.renewalPauseVersion,1);
@@ -29,7 +29,11 @@ for path in Path('.wrangler/state').rglob('*.sqlite'):
 assert found
 `,owner],{stdio:'pipe',timeout:30000});
 const before=structuredClone((await load()).state);
-const blocked=await call(pairPath,{body:authorize});eq(blocked.status,409);assert.match(blocked.data.error,/Renew existing connection/);checks++;
+// Existing legacy dates no longer disable normal worker access or reconnect an active page.
+const legacyStatus=await call(pairPath);eq(legacyStatus.data.connected,true);eq(legacyStatus.data.expiresAt,null);eq(legacyStatus.data.automaticExpiry,false);
+eq((await call('/api/application-agent/heartbeat',{headers:worker,body:{state:'working'}})).status,200);
+const cv=await fetch(base+'/api/application-agent/cv?'+new URLSearchParams({requestId:task.requestId,claimId:task.claimId}),{headers:worker,signal:AbortSignal.timeout(20000)});eq(cv.status,200);assert.ok((await cv.arrayBuffer()).byteLength);checks++;
+const blocked=await call(pairPath,{body:authorize});eq(blocked.status,409);assert.match(blocked.data.error,/does not expire/);checks++;
 const renewed=await call(pairPath,{body:{...renew,operationId:randomUUID()}});eq(renewed.status,200);eq(renewed.data.renewed,false);eq(renewed.data.renewal.state,'pausing');eq(renewed.data.token,undefined);eq((await load()).state.newApplicationAgent.expiresAt,before.newApplicationAgent.expiresAt);
 const ids={requestId:task.requestId,claimId:task.claimId,operationId:renewed.data.renewal.id};
 const gate=body=>call('/api/application-agent/renewal',{headers:worker,body:{...ids,...body}});
@@ -37,10 +41,16 @@ eq((await gate({event:'poll'})).data.command,'pause');
 eq((await gate({event:'paused',claimId:randomUUID()})).status,409);
 eq((await gate({event:'paused'})).data.command,'resume');
 eq((await gate({event:'resumed'})).status,200);eq((await call(pairPath)).data.renewal.state,'complete');
-const after=(await load()).state;eq(after.applications,before.applications);eq(after.attachments,before.attachments);eq(after.accountProfile,before.accountProfile);eq(after.newApplicationAgent.tokenHash,before.newApplicationAgent.tokenHash);eq(after.newApplicationAgent.issuedAt,before.newApplicationAgent.issuedAt);eq(after.selectedCvId,before.selectedCvId);
+const after=(await load()).state;eq(after.applications,before.applications);eq(after.attachments,before.attachments);eq(after.accountProfile,before.accountProfile);eq(after.newApplicationAgent.tokenHash,before.newApplicationAgent.tokenHash);eq(after.newApplicationAgent.issuedAt,before.newApplicationAgent.issuedAt);eq(after.newApplicationAgent.expiresAt,null);eq(after.selectedCvId,before.selectedCvId);
 eq((await call('/api/application-agent/heartbeat',{headers:worker,body:{state:'working'}})).status,200);
 eq((await call('/api/application-agent/claim',{headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2,coverLetterVersion:1,parallelApplicationsVersion:1}})).data.task,null);
 const other={'oai-authenticated-user-id':'other-'+randomUUID(),'oai-authenticated-user-email':'other@example.test'};eq((await call('/api/workspace',{headers:other})).status,200);eq((await call(pairPath,{body:renew,headers:other})).status,409);
+const oldOther=await call(pairPath,{body:authorize,headers:other}),newOther=await call(pairPath,{body:authorize,headers:other});eq(oldOther.status,200);eq(newOther.status,200);eq(newOther.data.expiresAt,null);
+eq((await call('/api/application-agent/heartbeat',{headers:{Authorization:'Bearer '+JSON.parse(newOther.data.token).token},body:{state:'working'}})).status,200);
 const revoked=await fetch(base+pairPath,{method:'DELETE',headers:auth,signal:AbortSignal.timeout(20000)});eq(revoked.status,200);eq((await call(pairPath,{body:renew})).status,409);
 eq((await call(pairPath,{body:renew,headers:{...auth,Origin:'https://different.example'}})).status,403);
-console.log(`PASS ${checks} renewal HTTP checks: expired-token pause-only metadata, original claim retained, pause before renewal, same-token resume, owner/origin isolation, replacement still blocked and disconnected renewal refused. No employer contacted.`);
+// Local workerd sometimes resets after a rejection. Only these already-revoked
+// fictional credentials may repeat this metadata-only denial check; never retry
+// an authorized POST, application action or employer request here.
+for(const credential of[worker,{Authorization:'Bearer '+JSON.parse(oldOther.data.token).token}]){let denied=false;for(let attempt=0;attempt<3;attempt++){try{const r=await fetch(base+'/api/application-agent/heartbeat',{method:'POST',headers:{...credential,'Content-Type':'application/json'},body:JSON.stringify({state:'working'}),signal:AbortSignal.timeout(20000)});await r.text();if(r.status===401){eq(r.status,401);denied=true;break;}if(r.status!==503)eq(r.status,401);}catch(error){if(!['ECONNRESET','UND_ERR_SOCKET'].includes(error.cause?.code))throw error;}await new Promise(r=>setTimeout(r,100));}assert.ok(denied,'The exact revoked token must explicitly return401.');}
+console.log(`PASS ${checks} non-expiring token HTTP checks: new token has no deadline, legacy token reads its original CV and checks in, same claim/CV/answers preserved, optional pause–resume retained, owner/origin isolation and disconnect/replacement revocation. No employer contacted.`);

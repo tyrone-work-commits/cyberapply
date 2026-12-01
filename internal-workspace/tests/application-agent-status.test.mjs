@@ -14,7 +14,7 @@ test('temporary offline states ask the user to wait without claiming a live conn
 test('setup, stopped and revoked connections do not promise automatic recovery',()=>{
  assert.equal(indicator({...runner,enabled:false},'processing',now).label,'Agent setup needed');
  assert.equal(indicator({...runner,runnerState:'stopped'},'processing',now).label,'Agent stopped');
- const invalid=indicator({...runner,runnerState:'reconnect_required'},'processing',now);assert.equal(invalid.tone,'attention');assert.match(invalid.description,/waiting cannot renew/);
+ const invalid=indicator({...runner,runnerState:'reconnect_required'},'processing',now);assert.equal(invalid.tone,'attention');assert.match(invalid.description,/do not expire automatically/);
 });
 test('connected idle and working requests have distinct labels',()=>{
  assert.equal(indicator(runner,'processing',now).label,'Agent working');

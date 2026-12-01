@@ -1,5 +1,6 @@
 import {recoveryCommands,recoveryReportArrived} from './preparation-recovery';
 import {beginConnectionRenewal,renewalView,renewalActive} from './agent-connection-renewal';
+import {agentConnectionActive} from './agent-connection-policy';
 import {assertPrivateVideoAvailable,privateVideoContext,privateVideoWorkerItem,rememberPrivateVideoTitle} from './private-videos';
 import {resilientDatabase} from './storage-reads';
 import {SAVED_RECORDINGS_ENABLED,RECORDINGS_DISABLED_MESSAGE,discardRecordingBody} from './recording-policy';
@@ -38,10 +39,9 @@ async function json(request:Request){
 function sameOrigin(request:Request){const origin=request.headers.get('origin');if(origin&&origin!==new URL(request.url).origin)throw new DomainError('Cross-origin writes are not allowed.',403);}
 function presenceDb(){if(!env.DB)throw new DomainError('Background status storage is unavailable.',503);return resilientDatabase(env.DB);}
 export async function applicationWorker(request:Request){return worker(request);}
-// Expired credentials may use only the pause/renewal metadata endpoint, whose
-// handler checks the enabled current hash and exact original capable claim.
-export async function applicationRenewalWorker(request:Request){return worker(request,true);}
-async function worker(request:Request,renewalMetadata=false){
+// Renewal metadata retains the same revocation and owner checks as other calls.
+export async function applicationRenewalWorker(request:Request){return worker(request);}
+async function worker(request:Request){
   const token=request.headers.get('authorization')?.replace(/^Bearer /,'')||'';
   const match=/^ca2\.([A-Za-z0-9_-]+)\.([a-f0-9]{64})$/.exec(token);
   if(!match)throw new DomainError('A new application-agent token is required.',401);
@@ -51,12 +51,12 @@ async function worker(request:Request,renewalMetadata=false){
   const row=await presenceDb().prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=?').bind(owner).first<{payload:string}>();
   if(!row)throw new DomainError('Agent connection not found.',401);
   const config=JSON.parse(row.payload).newApplicationAgent;
-  if(!config?.enabled||!Number.isFinite(Date.parse(config.expiresAt))||(!renewalMetadata&&Date.parse(config.expiresAt)<=Date.now())||config.tokenHash!==await hash(token))throw new DomainError('Agent connection expired or was revoked.',401);
+  if(!agentConnectionActive(config)||config.tokenHash!==await hash(token))throw new DomainError('Agent connection was disconnected or replaced.',401);
   return {userId:owner,email:'',displayName:'Application agent',agentHash:await hash(token)};
 }
 function stillConnected(state:State,user:Identity&{agentHash:string}){
   const config=state.newApplicationAgent;
-  if(!config?.enabled||config.tokenHash!==user.agentHash||Date.parse(config.expiresAt)<=Date.now())throw new DomainError('Agent connection expired or was revoked.',401);
+  if(!agentConnectionActive(config)||config!.tokenHash!==user.agentHash)throw new DomainError('Agent connection was disconnected or replaced.',401);
 }
 export async function applicationWorkerIdentity(request:Request){const user=await worker(request),current=await load(user);stillConnected(current.state,user);return user;}
 async function original(user:Identity&{agentHash:string},requestId:string,claimId:string,allowInspect=false){
@@ -280,7 +280,7 @@ export async function verificationWorker(request:Request){try{
 
 export async function pair(request:Request){try{
   const user=await identity(request),current=await load(user),config=current.state.newApplicationAgent;
-  if(request.method==='GET'){const presence=config?.enabled?await presenceDb().prepare('SELECT token_hash,state,seen_at FROM cyber_agent_presence WHERE owner_id=?').bind(user.userId).first<PresenceRow>():null;return response({revision:current.revision,connected:!!config?.enabled&&Date.parse(config.expiresAt)>Date.now(),enabled:config?.enabled||false,expiresAt:config?.expiresAt,lastSeenAt:config?.lastSeenAt,renewal:renewalView(config?.renewal),...runnerPresence(config,presence)});}
+  if(request.method==='GET'){const presence=config?.enabled?await presenceDb().prepare('SELECT token_hash,state,seen_at FROM cyber_agent_presence WHERE owner_id=?').bind(user.userId).first<PresenceRow>():null;return response({revision:current.revision,connected:agentConnectionActive(config),enabled:config?.enabled||false,expiresAt:null,automaticExpiry:false,lastSeenAt:config?.lastSeenAt,renewal:renewalView(config?.renewal),...runnerPresence(config,presence)});}
   sameOrigin(request);
   if(request.method==='DELETE'){
     delete current.state.newApplicationAgent;
@@ -293,12 +293,12 @@ export async function pair(request:Request){try{
   if(body.renewExisting){
     const before=JSON.stringify(config),renewal=beginConnectionRenewal(current.state,body.operationId||crypto.randomUUID());
     if(JSON.stringify(config)!==before){record(current.state,'renew_application_agent','Requested pause–renew–resume with existing application browsers and claims retained.','interface');await save(user,current.revision,current.state,'renew_application_agent');}
-    return response({renewed:!!renewal.renewedAt,renewal:renewalView(renewal),expiresAt:config!.expiresAt,connected:Date.parse(config!.expiresAt)>Date.now(),enabled:true});
+    return response({renewed:!!renewal.renewedAt,renewal:renewalView(renewal),expiresAt:null,automaticExpiry:false,connected:agentConnectionActive(config),enabled:true});
   }
-  if(current.state.applications?.some(item=>item.agentVersion===2&&item.status==='processing'))throw new DomainError('An application is in progress. Use Renew existing connection to retain its browser and token; do not disconnect it just to reconnect.',409);
+  if(current.state.applications?.some(item=>item.agentVersion===2&&item.status==='processing'))throw new DomainError('An application is in progress. Its existing token does not expire. Finish or explicitly cancel the original session before replacing the token; no replacement was made.',409);
   const owner=btoa(String.fromCharCode(...new TextEncoder().encode(user.userId))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   const token=`ca2.${owner}.${Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('')}`;
-  const at=new Date().toISOString(),expiresAt=new Date(Date.now()+30*86400_000).toISOString();
+  const at=new Date().toISOString(),expiresAt=null;
   current.state.newApplicationAgent={enabled:true,tokenHash:await hash(token),issuedAt:at,expiresAt};
   record(current.state,'connect_application_agent','Enabled the CV application agent for future Apply swipes.','interface',at);
   await save(user,current.revision,current.state,'connect_application_agent');

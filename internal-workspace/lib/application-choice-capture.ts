@@ -24,7 +24,7 @@ function source(state:State,id:string){const request=owned(state,id),job=state.j
 function idle(request:ReturnType<typeof owned>){if(['processing','queued'].includes(request.status))throw new DomainError('Wait for the active application run to finish before reading its menus.',409);}
 export function queueLocationCapture(state:State,id:string,cityQuery:string,at=new Date().toISOString(),requestedQuestions?:string[]){
  const request=owned(state,id);idle(request);source(state,id);
- const config=state.newApplicationAgent;if(!config?.enabled||Date.parse(config.expiresAt)<=Date.parse(at))throw new DomainError('Reconnect your background agent in Settings before reading live menus.',409);
+ const config=state.newApplicationAgent;if(!config?.enabled)throw new DomainError('Reconnect your background agent in Settings before reading live menus.',409);
  const previous=locationCapture(request.report);if(pending(previous)&&locationCaptureDeadline(previous!)>Date.parse(at))throw new DomainError('This read-only menu capture is already waiting or running.',409);
  if(previous?.completedAt&&Date.parse(at)-Date.parse(previous.completedAt)<15000)throw new DomainError('Wait a few seconds before reading these menus again.',429);
  if(cityQuery.length>120||! /^[\p{L}\p{N} .,'’()\-]*$/u.test(cityQuery))throw new DomainError('Enter a city name of up to 120 characters.');

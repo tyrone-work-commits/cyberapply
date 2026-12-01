@@ -1,4 +1,5 @@
 "use client";
+import {agentConnectionActive} from '@/lib/agent-connection-policy';
 import {deleteConfirmedApplications} from '@/lib/application-deletion-client';
 import {fetchWithStorageRecovery} from '@/lib/storage-read-client';
 import {IconTip} from "./icon-tip";
@@ -67,7 +68,7 @@ export default function Workspace({viewer,replayTour=false}:{viewer:{displayName
  function setPacket(next:Packet){queue.current!.replace(next);}
  const state=packet?.state;
  const approvalRequests=state?.applications?.filter(item=>item.status==='needs_attention'&&Array.isArray(item.report?.unresolved)&&item.report.unresolved.some(question=>question&&typeof question==='object'&&(question as Record<string,unknown>).source==='generated'))||[];
- const agentEnabled=!!state?.newApplicationAgent?.enabled&&Date.parse(state.newApplicationAgent.expiresAt)>Date.now();
+ const agentEnabled=agentConnectionActive(state?.newApplicationAgent);
  function scoped(url:string){return url;}
  async function read<T=Packet>(url:string,options?:RequestInit){const response=await fetchWithStorageRecovery(scoped(url),{cache:'no-store',...options});const body=await response.json() as {error?:string;searchCooldown?:SearchCooldown};if(body.searchCooldown)setSearchReadyAt(Date.now()+Math.max(0,body.searchCooldown.remainingMs));if(!response.ok){if(response.status===429&&body.searchCooldown)throw new SearchCooldownNotice(body.error);throw new Error(body.error||'The workspace could not be loaded.');}return body as T;}
  async function reload(){if(lock.current||queue.current!.status.pending)return;setError('');try{const next=await read('/api/workspace') as Packet;setPacket(next);setProfileForm(structuredClone(next.state.profile));setProfileDirty(false);setSkillText(next.state.profile.skills.join(', '));setRoleText(next.state.profile.preferredRoles.join(', '));if(tab==='activity')await loadHistory();}catch(failure){setError((failure as Error).message);}}

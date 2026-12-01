@@ -11,7 +11,7 @@ export function applicationAgentIndicator(runner:ApplicationRunnerStatus|null,ap
  const fresh=Number.isFinite(age)&&age>=0&&age<=PRESENCE_MAX_AGE;
  const online=runner.enabled&&fresh&&['checking','running','working','needs_review'].includes(runner.runnerState||'');
  if(!runner.enabled)return {tone:'attention',label:'Agent setup needed',description:'The agent is not enabled. Complete its initial setup in Settings before it can connect automatically.'};
- if(runner.runnerState==='reconnect_required')return {tone:'attention',label:'Agent connection needs attention',description:'The saved connection is no longer authorized. Update the connection in Settings; waiting cannot renew an expired or revoked token.'};
+ if(runner.runnerState==='reconnect_required')return {tone:'attention',label:'Agent connection needs attention',description:'The runner reports a connection problem. Tokens do not expire automatically; check its saved setup and whether this connection was disconnected or replaced.'};
  if(runner.runnerState==='stopped')return {tone:'attention',label:'Agent stopped',description:'The background runner is stopped. It normally starts at Windows sign-in when installed. Check its setup in Settings if it remains stopped.'};
  if(!online)return {tone:'checking',label:'Agent reconnecting',description:'Please wait while the background agent reconnects automatically. Keep the agent’s computer awake and online. Your applications stay available.'};
  if(runner.runnerState==='needs_review')return {tone:'attention',label:'Agent needs attention',description:'The runner is connected but reports that it needs attention. Check the application’s next step.'};

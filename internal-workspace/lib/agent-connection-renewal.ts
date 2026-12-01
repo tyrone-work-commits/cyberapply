@@ -31,18 +31,17 @@ export function acknowledgeConnectionRenewal(state:State,input:{requestId:string
  advanceConnectionRenewal(state,at);const r=config.renewal,target=r?.targets.find(t=>t.requestId===item.id&&t.claimId===input.claimId);
  if(r&&target&&input.operationId===r.id){if(input.event==='paused'&&r.state==='pausing')target.pausedAt||=at;if(input.event==='resumed'&&r.state==='resuming'&&target.pausedAt)target.resumedAt||=at;advanceConnectionRenewal(state,at);}
  if(r?.state==='pausing'&&target)return {command:'pause' as const,operationId:r.id};
- if(Date.parse(config.expiresAt)<=Date.parse(at))return {command:'hold' as const};
  return {command:'resume' as const,...(r?.state==='resuming'&&target&&!target.resumedAt?{operationId:r.id}:{})};
 }
 function assertRenewable(state:State,at:string){
  const config=state.newApplicationAgent;
- if(!config?.enabled||!/^[a-f0-9]{64}$/.test(config.tokenHash)||!Number.isFinite(Date.parse(config.expiresAt))||!Number.isFinite(Date.parse(at)))throw new DomainError('There is no enabled connection to renew. Create a connection when no application is in progress.',409);
+ if(!config?.enabled||!/^[a-f0-9]{64}$/.test(config.tokenHash)||!Number.isFinite(Date.parse(at)))throw new DomainError('There is no enabled connection to renew. Create a connection when no application is in progress.',409);
 }
 
 /** Owner-authorized renewal retains the current credential and every claim/page. */
 export function renewAgentConnection(state:State,at=new Date().toISOString()){
- assertRenewable(state,at);const config=state.newApplicationAgent!,now=Date.parse(at);
+ assertRenewable(state,at);const config=state.newApplicationAgent!;
  // Never issue a second credential or restore one that was disconnected/revoked.
- config.expiresAt=new Date(Math.max(Date.parse(config.expiresAt),now+30*86400_000)).toISOString();
+ config.expiresAt=null;
  return config;
 }

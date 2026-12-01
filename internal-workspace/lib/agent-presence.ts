@@ -1,7 +1,7 @@
 export const PRESENCE_MAX_AGE=75_000;
 export type PresenceRow={token_hash:string;state:string;seen_at:string};
-export function runnerPresence(config:{enabled:boolean;tokenHash:string;expiresAt:string}|undefined,row:PresenceRow|null,now=Date.now()){
- const valid=!!config?.enabled&&Date.parse(config.expiresAt)>now;
+export function runnerPresence(config:{enabled:boolean;tokenHash:string;expiresAt?:string|null}|undefined,row:PresenceRow|null,now=Date.now()){
+ const valid=!!config?.enabled;
  if(!valid)return {runnerState:config?.enabled?'reconnect_required':'disconnected',runnerLastSeenAt:undefined};
  if(!row||row.token_hash!==config!.tokenHash)return {runnerState:'not_reporting',runnerLastSeenAt:undefined};
  const age=now-Date.parse(row.seen_at);

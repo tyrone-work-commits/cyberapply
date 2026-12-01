@@ -4,7 +4,7 @@ import type {ConnectionRenewal} from '@/lib/agent-connection-renewal';
 import {applicationAgentIndicator} from '@/lib/application-agent-status';
 import { Bot, Check, Copy, LoaderCircle, Power, ExternalLink, CircleCheck, CircleAlert } from 'lucide-react';
 
-type AgentStatus={connected:boolean;enabled:boolean;expiresAt?:string;lastSeenAt?:string;runnerState?:string;runnerLastSeenAt?:string;renewal?:(ConnectionRenewal&{paused:number;resumed:number;total:number})|null};
+type AgentStatus={connected:boolean;enabled:boolean;expiresAt?:string|null;lastSeenAt?:string;runnerState?:string;runnerLastSeenAt?:string;renewal?:(ConnectionRenewal&{paused:number;resumed:number;total:number})|null};
 const site='https://cyberapply-internal.covenda-1182.chatgpt.site';
 
 export function ApplicationAgentPanel(){
@@ -50,12 +50,12 @@ export function ApplicationAgentPanel(){
   <div className="agent-connection-card" role="status" aria-live="polite">
    <div className="account-section-heading">{live?<CircleCheck size={21}/>:<CircleAlert size={21}/>}<div><strong>{indicator.label}</strong><p>{indicator.description}</p></div></div>
    {status?.runnerLastSeenAt&&<p className="subtle">Last background check-in: {new Date(status.runnerLastSeenAt).toLocaleString()}</p>}
-   {status?.expiresAt&&<p className="subtle">Connection token expires: {new Date(status.expiresAt).toLocaleString()}</p>}
+   {status?.enabled&&<p className="subtle">Token validity: until you disconnect or replace it. No automatic expiry.</p>}
    <div className="account-actions"><a className="button" href="cyberapply-agent://setup" onClick={()=>setLaunchHint('If your browser asks, choose Open CyberApply. The setup window opens on this computer; no connection token is included in this link.')}><ExternalLink size={16}/>Open agent setup</a></div>
    <p className="subtle">Connection status updates automatically every 10 seconds. Temporary connection failures retry in the background; no refresh button is needed. On a phone you can check status, but open setup from the Windows computer with CyberApply’s desktop agent installed.</p>
    {launchHint&&<p className="subtle" role="status">{launchHint}</p>}
   </div>
-  <p className="subtle">Choose <strong>Renew existing connection</strong> to pause running agents between form actions, renew the same token for 30 days, then resume their existing forms. Keep the computer online and browsers open. No application is restarted or submitted by renewal. The agent must confirm its pause; an offline or older runner cannot be reported as paused. If pausing times out, the token stays unchanged. Disconnected connections cannot be renewed.</p>
+  <p className="subtle">Your existing token stays valid until you disconnect or replace it; renewal is not required to keep it working. <strong>Renew existing connection</strong> remains an optional pause-and-resume check for updated runners. Keep the computer online and browsers open. This check never restarts or submits an application. Offline or older runners cannot be reported as paused. Disconnected connections remain revoked.</p>
   <ol className="agent-reconnect-steps"><li>For a new installation, open agent setup on your Windows computer.</li><li>Authorize applications below and create the connection token.</li><li>Copy the token, paste it privately into the setup window, then enable background applications.</li><li>Wait for “Agent online” here. A token alone does not confirm a running agent.</li></ol>
   <label className="check-label"><input type="checkbox" checked={authorized} disabled={busy} onChange={event=>setAuthorized(event.target.checked)}/><span>When I swipe Apply or queue a request, I authorize this agent to use that request’s chosen CV, saved Edit Profile contact and salary details, and supported generated answers to submit to that employer. A connected runner must be running with submission enabled.</span></label>
   <div className="account-actions">{status?.enabled&&<button className="button" type="button" disabled={busy||!authorized||renewing} onClick={()=>void renew()}>{busy||renewing?<LoaderCircle size={16} className="spin"/>:<Bot size={16}/>}Renew existing connection</button>}<button className={status?.enabled?'button quiet':'button'} type="button" disabled={busy||!authorized||renewing} onClick={()=>void connect()}>{busy?<LoaderCircle size={16} className="spin"/>:<Bot size={16}/>} {status?.enabled?'Replace connection token':'Enable and create connection token'}</button>{status?.connected&&<button type="button" className="button quiet" disabled={busy||renewing} onClick={()=>void disconnect()}><Power size={16}/>Disconnect agent</button>}</div>
