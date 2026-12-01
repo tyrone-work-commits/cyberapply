@@ -31,7 +31,9 @@ class RecordingTests(unittest.TestCase):
   with patch('application_agent.recording.CHECKPOINT_SECONDS',.125):
    parts=[];recording=ApplicationRecording(on_part=lambda info:parts.append(info.copy()))
    recording.frames=8*601;recording.bytes=33_000_000;recording.parts=62
-   recording.set_active(True);recording.offer(base64.b64encode(jpeg()).decode());time.sleep(.4)
+   recording.set_active(True);recording.offer(base64.b64encode(jpeg()).decode())
+   deadline=time.monotonic()+5
+   while not parts and time.monotonic()<deadline:time.sleep(.05)
    try:
     self.assertTrue(recording.thread.is_alive());self.assertGreater(recording.frames,8*601);self.assertTrue(parts);self.assertGreaterEqual(parts[0]['part'],62)
     recording.finish();self.assertFalse(recording.partial);self.assertNotEqual(recording.reason,'recording_limit')
@@ -66,7 +68,7 @@ class RecordingTests(unittest.TestCase):
    with patch('application_agent.runner.upload_recording',return_value={'saved':True}) as upload:flush_pending('https://site.example','ca2.owner.secret');self.assertEqual(upload.call_count,1)
    self.assertFalse(list(Path(directory).glob('*.mp4')));self.assertFalse(list(Path(directory).glob('*.media.json')))
    self.assertTrue(all(args.args[2]=='/api/application-agent/recording-status' for args in call.call_args_list))
- def test_runner_does_not_create_recordings_or_replay_application(self):
+ def test_runner_records_application_and_finishes_media_after_single_result(self):
   from types import SimpleNamespace
   calls=[];task={'requestId':'fixture','claimId':'claim'}
   def call(site,token,path,data=None,**kwargs):
@@ -78,8 +80,8 @@ class RecordingTests(unittest.TestCase):
   watch=SimpleNamespace(recording_info={'duration':2,'partial':False},recording=None,close=lambda:None,cleanup_recording=lambda:None)
   with patch('application_agent.recording_delivery.RecordingDelivery') as delivery,patch('application_agent.recording_delivery.flush_pending') as flush,patch('application_agent.runner.call_site',side_effect=call),patch('application_agent.live_watch.LiveWatch',return_value=watch) as live,patch('application_agent.runner.execute_application',return_value={'status':'needs_attention','message':'Fixture only'}) as execute,patch('application_agent.login_sessions.LoginSessions'):
    delivery.return_value.finish.side_effect=lambda *_:self.assertTrue(any(path.endswith('/result') for path,_ in calls))
-   self.assertTrue(run_once('https://site.example','ca2.owner.secret'));self.assertEqual(execute.call_count,1);delivery.assert_not_called();flush.assert_not_called();self.assertFalse(live.call_args.kwargs['record'])
-  results=[body for path,body in calls if path.endswith('/result')];self.assertEqual(len(results),1);self.assertEqual(results[0]['status'],'needs_attention');self.assertEqual(results[0]['report']['recording']['capture'],'disabled')
+   self.assertTrue(run_once('https://site.example','ca2.owner.secret'));self.assertEqual(execute.call_count,1);delivery.assert_called_once();flush.assert_called_once();self.assertTrue(live.call_args.kwargs['record']);delivery.return_value.observe.assert_called_once_with(None)
+  results=[body for path,body in calls if path.endswith('/result')];self.assertEqual(len(results),1);self.assertEqual(results[0]['status'],'needs_attention');self.assertEqual(results[0]['report']['recording']['capture'],'unavailable')
 
  def test_finished_upload_pending_version_is_reconciled_after_last_media_upload(self):
   import json
@@ -125,7 +127,10 @@ class RecordingTests(unittest.TestCase):
   recording=ApplicationRecording();recording.set_label('manual');recording.set_active(True);recording.offer(base64.b64encode(jpeg(50)).decode());time.sleep(.4)
   try:
    with recording.lock:recording.changed_at=time.monotonic()-10
-   time.sleep(.2);before=recording.frames;time.sleep(.25);self.assertGreater(recording.frames,before)
+   time.sleep(.2);before=recording.frames
+   deadline=time.monotonic()+3
+   while recording.frames<=before and time.monotonic()<deadline:time.sleep(.05)
+   self.assertGreater(recording.frames,before)
    recording.offer(base64.b64encode(jpeg(150)).decode());time.sleep(.3);self.assertGreater(recording.frames,before)
    self.assertIsNotNone(recording.finish())
   finally:recording.finish();recording.cleanup()

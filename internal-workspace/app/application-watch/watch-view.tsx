@@ -40,14 +40,14 @@ export default function AgentWatch({requestId,embedded=false,onClose}:{requestId
  }
  const content=<section ref={panel} className={embedded?'application-live-view'+(mobile?' mobile-live-video':''):'agent-watch-page'} role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="Live application agent video" onKeyDown={keyboard}>
   <header className="agent-watch-header signed-in-page-header">{!embedded&&<a className="brand" href="/workspace">CyberApply</a>}<strong><Video size={19}/>Live now</strong>{onClose?<button ref={close} type="button" className="button quiet" onClick={onClose}><X size={17}/>{mobile?'Close':'Hide'}</button>:<a className="button quiet" href="/workspace"><ArrowLeft size={16}/>Back to workspace</a>}</header>
-  <div className="agent-watch-intro"><h2>{info?.title||'Your application'}{info?.company?' · '+info.company:''}</h2><p role="status">Current agent status: {message}</p><p className="subtle"><LockKeyhole size={15}/>Live viewing only. Footage is not saved. Answer employer questions in Applications; the live feed resumes when the agent continues.</p></div>
+  <div className="agent-watch-intro"><h2>{info?.title||'Your application'}{info?.company?' · '+info.company:''}</h2><p role="status">Current agent status: {message}</p><p className="subtle"><LockKeyhole size={15}/>The application process is recorded privately for Watch recording. Answer employer questions in Applications; the live feed resumes when the agent continues.</p></div>
   <LiveOnlyPlayer requestId={requestId} active={!!info?.active&&info.status==='processing'&&!info.privateCheck}/>
-  {info?.privateCheck&&<p className="live-handoff-message" role="status">A private verification check is in progress. Its frames are hidden and no recording is saved.</p>}
+  {info?.privateCheck&&<p className="live-handoff-message" role="status">A private verification check is in progress. Its frames stay hidden from both the live feed and recording.</p>}
   {info&&['needs_input','manual','resuming','submit'].includes(info.control||'')&&<p className="live-handoff-message" role="status">{info.message}{info.status==='needs_attention'&&<> <a href="/workspace?view=applications">Answer employer questions in Applications</a></>}</p>}
   {info?.status==='processing'&&<ApplicationVerificationHandoff requestId={requestId}/>}
   {info?.control==='submit'&&<ApplicationManualSubmit requestId={requestId}/>}
   <p className="subtle">Answer ordinary employer questions in Applications, then approve and save to continue. Only when requested, take manual control in the exact agent browser for verification or final Submit. Final Submit on Greenhouse/reCAPTCHA forms remains yours. Watching the live feed never applies, retries or submits a job.</p>
-  <p className="subtle">The live feed uses a short rolling buffer. It is not a saved recording. Private passwords, emailed codes and CAPTCHA checks stay hidden.</p>
+  <p className="subtle">The live feed uses a short rolling buffer. Watch recording provides one continuous video after the process finishes; deleting the application deletes both. Private passwords, emailed codes and CAPTCHA checks stay hidden.</p>
  </section>;
  return mobile?createPortal(content,document.body):content;
 }

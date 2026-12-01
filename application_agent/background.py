@@ -156,6 +156,8 @@ def run(legacy_pid=None):
                             on_state=on_state,background_notifications=True,parallel=True)
         def maintenance():
             token,service=connected()
+            from .recording_delivery import flush_pending
+            flush_pending(SITE,token,service)
             run_location_capture(SITE,token,call_site,service,'chrome')
             maybe_refresh_sources(SITE,token,service)
         run_pool(work,lambda:should_stop_runner(root/'stop',assisting=bool(legacy_pid),legacy_alive=legacy_alive(),retired_upgrade_marker=retired_upgrade_marker),

@@ -1,6 +1,6 @@
-/** Internal workspace policy: live viewing only, no durable recordings. */
-export const SAVED_RECORDINGS_ENABLED=false;
-export const RECORDINGS_DISABLED_MESSAGE='Saved recordings are disabled. Live viewing does not save a recording.';
+/** Recordings belong to their application and are deleted with it. */
+export const SAVED_RECORDINGS_ENABLED=true;
+export const RECORDINGS_DISABLED_MESSAGE='Recordings are unavailable for this application.';
 /** Drain small legacy JSON requests so an early refusal keeps the response socket usable. */
 export async function discardRecordingBody(request:Request){
  const raw=request.headers.get('content-length'),length=Number(raw);

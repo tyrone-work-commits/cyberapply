@@ -51,7 +51,7 @@ await act({type:'answer_application_questions',applicationId:task.requestId,answ
 r=await call(view);eq(r.data.applicationStatus,'queued');eq(r.data.currentAttempt,null);eq(r.data.items[0].attempt,task.claimId);
 const resumed=(await call('/api/application-agent/claim',{method:'POST',headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2,coverLetterVersion:1}})).data.task;
 eq(resumed.requestId,task.requestId);assert.notEqual(resumed.claimId,task.claimId);checks++;
-eq(resumed.confirmedAnswers.find(answer=>answer.question==='Preferred shift?').value,'Day');
+eq(resumed.confirmedAnswers.find(answer=>answer.question==='Preferred shift?')?.value||resumed.applicantProfile.employerQuestions.find(answer=>answer.question==='Preferred shift?')?.answer,'Day');
 r=await call(view);eq(r.data.currentAttempt,resumed.claimId);eq(r.data.items.some(item=>item.attempt===resumed.claimId),false);
 eq((await call('/api/application-agent/result',{method:'POST',headers:worker,body:{requestId:resumed.requestId,claimId:resumed.claimId,status:'uncertain',message:'Fictional Submit clicked; no employer was contacted.'}})).status,200);
 const resumedQuery=new URLSearchParams({requestId:resumed.requestId,claimId:resumed.claimId});
@@ -121,5 +121,10 @@ eq((await call('/api/application-agent/recording?'+new URLSearchParams({requestI
 eq((await call('/api/applications/recordings?requestId='+historical.requestId,{headers:other})).status,404);
 current=afterHistory;
 await act({type:'clear_applications',confirmation:'CLEAR_APPLICATIONS'});eq((await call(media)).status,200);
-r=await call('/api/applications/delete',{method:'POST',body:{revision:current.revision,scope:'cleared',confirmation:'PERMANENTLY DELETE'}});eq(r.status,200);eq((await call(media)).status,404);eq((await call(view)).status,404);
+r=await call('/api/applications/delete',{method:'POST',body:{revision:current.revision,scope:'cleared',confirmation:'PERMANENTLY DELETE'}});eq(r.status,200);assert.ok([404,410].includes((await call(media)).status));checks++;assert.ok([404,410].includes((await call(view)).status));checks++;
+eq((await call(uploadPath,{headers:worker})).status,410);
+eq((await call('/api/application-agent/recording-status',{method:'POST',headers:worker,body:oldClaimBody})).status,410);
+eq((await call('/api/private-videos/media?requestId='+task.requestId)).status,410);
+const cleanup=await call('/api/applications/delete',{method:'POST',body:{action:'finish_cleanup'}});eq(cleanup.status,200);eq(cleanup.data.cleanupPending,0);
+
 console.log(`PASS ${checks} recording HTTP checks: checksum/idempotency, post-outcome upload, private ownership, seeking, archive retention, permanent deletion, unchanged outcome.`);

@@ -10,7 +10,7 @@ export async function downloadApplicationRecording(request:Request,user:Identity
  const owned=()=>privateVideoContext(user,id,library);
  const context=await owned();
  if(!library){
-  if(!['applied','failed'].includes(context.status))throw new DomainError('The application process has not finished. Use Watch Live for work in progress.',409);
+  if(!['applied','failed','stopped'].includes(context.status))throw new DomainError('The application process has not finished. Use Watch Live for work in progress.',409);
   const capture=context.claimId?await files().get(recordingStatusKey(user.userId,id,context.claimId)):null;
   const status=capture?await capture.json<{state:string}>():null;
   if(status&&['capturing','upload_pending'].includes(status.state))throw new DomainError('The recording is still being saved. Try again after the upload finishes.',409);

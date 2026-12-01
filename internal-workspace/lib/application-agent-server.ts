@@ -521,8 +521,8 @@ function recordingOwnerItem(state:State,id:string){
  if(!item)throw new DomainError('This application is not in your workspace.',404);return item;
 }
 export async function saveRecording(request:Request){
- if(!SAVED_RECORDINGS_ENABLED){try{await discardRecordingBody(request);await worker(request);return response({error:RECORDINGS_DISABLED_MESSAGE,code:'recordings_disabled'},410);}catch(error){return failure(error);}}
- let writtenKey:string|undefined;
+ if(!SAVED_RECORDINGS_ENABLED){try{await discardRecordingBody(request);await worker(request);return response({error:RECORDINGS_DISABLED_MESSAGE,code:'recordings_disabled'},410);}catch(error){return failure(error instanceof z.ZodError?new DomainError('Invalid recording metadata.',400):error);}}
+ let writtenKey:string|undefined,cleanupOwner:string|undefined,cleanupRequest:string|undefined;
  try{
   const user=await worker(request),url=new URL(request.url),ids=claimBody.parse({requestId:url.searchParams.get('requestId'),claimId:url.searchParams.get('claimId')});
   const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,ids.requestId,current,ids.claimId);
@@ -544,18 +544,21 @@ export async function saveRecording(request:Request){
   const settled=await Promise.allSettled([pipe,writing]);
   if(settled.some(item=>item.status==='rejected'))throw new DomainError('Recording upload did not finish or its checksum did not match. The application outcome is unchanged.',400);
   const result=settled[1];if(result.status==='fulfilled'&&!result.value){const same=await files().head(key);if(same?.customMetadata?.sha256!==checksum)throw new DomainError('A different recording is already saved for this run.',409);return response({saved:true,alreadySaved:true});}
-  writtenKey=key;
+  writtenKey=key;cleanupOwner=user.userId;cleanupRequest=ids.requestId;
   // Do not leave a video behind if its owner/application was deleted during upload.
   const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,ids.requestId,latest,ids.claimId);
   writtenKey=undefined;return response({saved:true,attempt:ids.claimId});
  }catch(error){
-  if(writtenKey)try{await files().delete(writtenKey);}catch{}
-  return failure(error);
+  if(writtenKey)try{await files().delete(writtenKey);}catch{
+   if(error instanceof DomainError&&error.status===410&&cleanupOwner&&cleanupRequest)await presenceDb().prepare('INSERT OR IGNORE INTO cyber_application_media_cleanup(owner_id,request_id,cover_key,created_at) VALUES (?,?,NULL,?)').bind(cleanupOwner,cleanupRequest,new Date().toISOString()).run();
+  }
+  return failure(error instanceof z.ZodError?new DomainError('Invalid recording metadata.',400):error);
  }
 }
 export async function recordingViewer(request:Request,library=false){try{
  if(!SAVED_RECORDINGS_ENABLED){await identity(request);throw new DomainError(RECORDINGS_DISABLED_MESSAGE,410);}
- const user=await identity(request),url=new URL(request.url),id=watchId.parse(url.searchParams.get('requestId')),context=await privateVideoContext(user,id,library),current=context.current;
+ const user=await identity(request);if(library)throw new DomainError('Open Watch recording from an existing application.',410);
+ const url=new URL(request.url),id=watchId.parse(url.searchParams.get('requestId')),context=await privateVideoContext(user,id,false),current=context.current;
  if(url.searchParams.get('download')==='1')return await downloadApplicationRecording(request,user,id,library);
  const attempt=url.searchParams.get('attempt');
  if(!attempt){
@@ -594,7 +597,7 @@ export async function recordingStatus(request:Request){try{
  await files().put(key,JSON.stringify({state:body.state,code:body.code,parts:body.parts,partial:body.partial,at:new Date().toISOString(),attempt:body.claimId}));
  try{const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,body.requestId,latest,body.claimId);}catch(error){await files().delete(key);throw error;}
  return response({saved:true});
-}catch(error){return failure(error);}}
+}catch(error){return failure(error instanceof z.ZodError?new DomainError('Invalid recording metadata.',400):error);}}
 
 // Separate read-only leases never authorize an application claim, CV upload or Submit.
 export async function locationChoicesClaim(request:Request){try{

@@ -8,7 +8,7 @@ export type RecordingTimeline={duration:number;recordedAt:string;partial:boolean
 // An ended browser or an uploaded checkpoint does not establish completion.
 export function recordingAvailability(snapshot:RecordingSnapshot|null,now=Date.now()){
  if(!snapshot)return {ready:false,heading:'Checking application progress',message:'Checking whether the application process has finished.'};
- if(!['applied','failed'].includes(snapshot.applicationStatus))return {
+ if(!['applied','failed','stopped'].includes(snapshot.applicationStatus))return {
   ready:false,heading:'Application process has not finished',
   message:snapshot.applicationStatus==='uncertain'
    ?'The employer outcome is still unverified. Check the outcome in Applications before any retry. The recording will appear here after the process is resolved.'

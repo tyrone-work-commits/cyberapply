@@ -4,7 +4,8 @@ const root='dist/client';async function files(dir){const entries=await readdir(d
 const assets=await files(root),javascript=(await Promise.all(assets.filter(p=>p.endsWith('.js')).map(p=>readFile(p,'utf8')))).join('\n');
 assert.match(javascript,/new MediaSource/,'The production player must stream bounded checkpoints.');
 assert.match(javascript,/addSourceBuffer/);assert.match(javascript,/Live only/);
-assert.doesNotMatch(javascript,/id:\s*["']watch-recording-/,'Recording actions must not be present.');
+assert.match(javascript,/watch-recording-/,'Saved recording actions must be packaged.');
+assert.match(javascript,/Download video/);
 assert.doesNotMatch(javascript,/new Worker\(new URL\([^)]*file:/,'Playback must not depend on a local worker path.');
 assert.doesNotMatch(javascript,/recording-remux\.worker-/,'Full recordings must not be combined into one browser-memory Blob.');
-console.log('PASS production live-only video: packaged MediaSource playback without a saved-recording control or worker dependency.');
+console.log('PASS production video: live and recorded actions, bounded MediaSource playback and download control without a local worker dependency.');

@@ -43,3 +43,10 @@ class RecordingDeliveryTests(unittest.TestCase):
             with patch('application_agent.recording_delivery.outbox',return_value=folder),patch('application_agent.runner.upload_recording',side_effect=HTTPError('https://site.example',404,'Missing',{},None)):
                 flush_pending('https://site.example','ca2.owner.secret')
             self.assertTrue(video.exists());self.assertTrue(entry.exists())
+
+    def test_deleted_application_discards_queued_local_video_without_recreating_application(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory);task,entry,video=media(folder,0,'deleted','2026-11-01')
+            with patch('application_agent.recording_delivery.outbox',return_value=folder),patch('application_agent.runner.upload_recording',side_effect=HTTPError('https://site.example',410,'Application deleted',{},None)) as upload,patch('application_agent.runner.call_site') as call:
+                flush_pending('https://site.example','ca2.owner.secret')
+            self.assertFalse(video.exists());self.assertFalse(entry.exists());self.assertEqual(upload.call_count,1);call.assert_not_called()
