@@ -21,8 +21,11 @@ class ConnectionPause:
         while True:
             try:
                 reply = self.call('/api/application-agent/renewal', {
-                    **ids, 'event': event, **({'operationId': operation} if operation else {})})
+                    **ids, 'stopControlVersion': 1, 'event': event, **({'operationId': operation} if operation else {})})
                 command = reply.get('command')
+                if command == 'stop':
+                    try:self.call('/api/application-agent/renewal', {**ids, 'stopControlVersion': 1, 'event': 'stopped'})
+                    finally:raise ConnectionPauseEnded('You stopped this application’s agent. No employer action will be replayed.')
                 if command == 'resume':
                     operation = reply.get('operationId')
                     if operation and event != 'resumed':
@@ -38,6 +41,8 @@ class ConnectionPause:
                         event = 'paused'
                         continue
                 # Expired connection / offline: keep this exact page and wait.
+            except ConnectionPauseEnded:
+                raise
             except HTTPError as error:
                 if error.code in (401, 409):
                     raise ConnectionPauseEnded('The original claim or connection ended while paused. No form was restarted.') from None

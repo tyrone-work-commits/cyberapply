@@ -105,6 +105,7 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
   }else if(status==='failed'){
     label='Needs review';tone='warning';description='The agent could not finish this form. Review its report before trying again.';
   }
+  if(application.agentStop&&!confirmed){group=checkOutcome?'check_outcome':'needs_you';label=application.agentStop.state==='requested'?'Stopping agent':'Agent stopped';tone='neutral';description=application.agentStop.state==='requested'?'Stop requested. Waiting for this application’s exact worker to acknowledge it. Your application, CV and saved answers are retained. No retry will be started.':'Further agent work is stopped. Your application, CV and saved answers are retained. This does not withdraw anything sent to the employer.';if(checkOutcome||application.claim)description+=' The employer outcome remains unverified; stopping is not proof that nothing was sent.';}
   const agentStarted=!!application.claim?.at;
   const steps:Step[]=[
     {label:'Requested',state:confirmed||checkOutcome||agentStarted?'done':'current'},
@@ -119,5 +120,5 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
   add('Agent started',application.claim?.at);
   if(application.result)add(confirmed?'Employer confirmation recorded':interrupted?'Preparation connection interrupted':checkOutcome?'Outcome needs checking':status==='needs_attention'?'Agent requested your input':'Agent update recorded',application.result.at);
   events.sort((first,second)=>Date.parse(first.at)-Date.parse(second.at));
-  return {group,label,description,tone,canQueue:!manual&&!checkOutcome&&!interrupted&&canQueue,actionEvidence,steps,events};
+  return {group,label,description,tone,canQueue:!application.agentStop&&!manual&&!checkOutcome&&!interrupted&&canQueue,actionEvidence,steps,events};
 }

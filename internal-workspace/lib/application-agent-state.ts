@@ -23,7 +23,7 @@ export function claimApplication(state:State,at=new Date().toISOString(),paralle
     item.status='uncertain';item.result={at,message:CLAIM_INTERRUPTED_MESSAGE};
   }
   if((state.applications||[]).filter(item=>item.agentVersion===2&&item.status==='processing').length>=(parallel?MAX_PARALLEL_APPLICATIONS:1))return null;
-  const request=state.applications?.find(item=>item.agentVersion===2&&item.status==='queued'&&item.agentAuthorizedAt);
+  const request=state.applications?.find(item=>item.agentVersion===2&&item.status==='queued'&&!item.agentStop&&item.agentAuthorizedAt);
   if(!request)return null;
   if(request.report?.journey&&typeof request.report.journey==='object'&&(request.report.journey as Record<string,unknown>).possible_delivery===true){request.status='uncertain';delete request.agentAuthorizedAt;request.result={at,message:'A prior run may have delivered this application. Check the employer outcome before any retry.'};return null;}
   if(!request.cv||!state.attachments.some(item=>item.id===request.cv!.fileId)){
@@ -39,8 +39,9 @@ export function claimApplication(state:State,at=new Date().toISOString(),paralle
   record(state,'application_agent_claim','The CV application agent started an authorized request.','agent',at);
   return request;
 }
-export function activeClaim(state:State,requestId:string,claimId:string,at=new Date().toISOString()){
+export function activeClaim(state:State,requestId:string,claimId:string,at=new Date().toISOString(),allowStopped=false){
   const request=state.applications?.find(item=>item.id===requestId&&item.agentVersion===2);
+  if(request?.agentStop&&!allowStopped)throw new DomainError('You stopped this application’s agent. No further form work is authorized.',409);
   if(!request||request.status!=='processing'||request.claim?.id!==claimId||(!manualSession(request)&&!persistentQuestionHandoff(request)&&Date.parse(request.claim.expiresAt)<=Date.parse(at)))throw new DomainError('This claim is unavailable or expired. Check the employer outcome before retrying.',409);
   if(!request.cv||!state.attachments.some(file=>file.id===request.cv!.fileId))throw new DomainError('The CV for this claim is unavailable.',409);
   return request;
@@ -53,7 +54,8 @@ export function completeApplication(state:State,input:{requestId:string;claimId:
   const late=!!original&&original.claim?.id===input.claimId&&!original.manualSubmission&&!original.verificationHandoff&&
    (claimReportingInterrupted(original)||original.status==='processing'&&Date.parse(original.claim.expiresAt)<=Date.parse(at));
   if(late&&hasSubmissionEvidence(original!)&&!['applied','uncertain'].includes(input.status))throw new DomainError('A prior submission may have occurred. A late report cannot clear its duplicate protection.',409);
-  const request=late?original!:activeClaim(state,input.requestId,input.claimId,at);
+  const stoppedEvidence=!!original?.agentStop&&original.claim?.id===input.claimId&&input.status==='applied';
+  const request=late||stoppedEvidence?original!:activeClaim(state,input.requestId,input.claimId,at);
   if(!request.cv||!state.attachments.some(file=>file.id===request.cv!.fileId))throw new DomainError('The CV for this claim is unavailable.',409);
   if(input.status==='applied'&&(!input.receipt||!input.evidence?.text.trim()||!safeJobUrl(input.evidence.url)))throw new DomainError('Applied requires an explicit employer confirmation and its URL.',409);
   request.status=input.status;request.result={at,message:input.message,...(input.receipt?{receipt:input.receipt}:{}),...(input.evidence?{evidence:input.evidence}:{})};

@@ -3,6 +3,19 @@ from urllib.error import HTTPError
 from application_agent.connection_pause import ConnectionPause, ConnectionPauseEnded
 
 
+def test_stop_is_acknowledged_on_owner_thread_and_never_falls_through_to_next_field():
+    calls=[]
+    def call(path, body):
+        calls.append(body)
+        return {'command':'stop'}
+    gate=ConnectionPause(call,{'requestId':'original','claimId':'same','renewalPauseVersion':1})
+    with pytest.raises(ConnectionPauseEnded,match='stopped'):
+        gate.check()
+        pytest.fail('No next field, Continue or Submit may run after Stop')
+    assert [c['event'] for c in calls]==['poll','stopped']
+    assert all(c['claimId']=='same' and c['stopControlVersion']==1 for c in calls)
+
+
 def test_owner_thread_waits_then_resumes_at_next_statement_with_same_task():
     task={'requestId':'original','claimId':'same','renewalPauseVersion':1,'cv':{'id':'original-cv'}}
     events=[];clock=[0];replies=iter([{'command':'pause','operationId':'op'},{'command':'pause','operationId':'op'},{'command':'resume','operationId':'op'},{'command':'resume'}])

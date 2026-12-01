@@ -21,7 +21,7 @@ export function queueMissingLocationChoices(state:State,id:string,at=new Date().
 }
 function owned(state:State,id:string){const request=state.applications?.find(a=>a.id===id);if(!request)throw new DomainError('This application is no longer available.',404);return request;}
 function source(state:State,id:string){const request=owned(state,id),job=state.jobs.find(j=>j.id===request.jobId),s=job?.source;if(!job||s?.provider!=='greenhouse'||!/^\w[\w-]{0,79}$/.test(s.board)||!/^\d{1,30}$/.test(s.externalId)||s.region==='eu')throw new DomainError('Read-only location capture is currently available for these Greenhouse forms only.',409);return job;}
-function idle(request:ReturnType<typeof owned>){if(['processing','queued'].includes(request.status))throw new DomainError('Wait for the active application run to finish before reading its menus.',409);}
+function idle(request:ReturnType<typeof owned>){if(request.agentStop)throw new DomainError('Agent work is stopped for this application.',409);if(['processing','queued'].includes(request.status))throw new DomainError('Wait for the active application run to finish before reading its menus.',409);}
 export function queueLocationCapture(state:State,id:string,cityQuery:string,at=new Date().toISOString(),requestedQuestions?:string[]){
  const request=owned(state,id);idle(request);source(state,id);
  const config=state.newApplicationAgent;if(!config?.enabled)throw new DomainError('Reconnect your background agent in Settings before reading live menus.',409);
@@ -48,7 +48,7 @@ export function claimLocationCapture(state:State,at=new Date().toISOString()){
  // Retire expired readers even when a different application is still working.
  for(const request of state.applications||[]){const capture=locationCapture(request.report);if(pending(capture)&&locationCaptureDeadline(capture!)<=Date.parse(at)){capture!.state='failed';capture!.message='The menu reader timed out. The application was not restarted.';capture!.completedAt=at;}}
  if(state.applications?.some(a=>a.status==='processing'||locationCapture(a.report)?.state==='reading'))return null;
- for(const request of state.applications||[]){const capture=locationCapture(request.report);if(!pending(capture))continue;
+ for(const request of state.applications||[]){const capture=locationCapture(request.report);if(request.agentStop||!pending(capture))continue;
   if(capture!.state!=='queued')continue;
   try{idle(request);const job=source(state,request.id);capture!.state='reading';capture!.expiresAt=new Date(Date.parse(at)+MENU_READ_MS).toISOString();
    return {applicationId:request.id,captureId:capture!.id,expiresAt:capture!.expiresAt,cityQuery:capture!.cityQuery,...(capture!.requestedQuestions?{requestedQuestions:capture!.requestedQuestions}:{}),job:{id:job.id,url:job.url,applyUrl:job.applyUrl,source:job.source}};

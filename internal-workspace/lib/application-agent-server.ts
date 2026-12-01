@@ -1,3 +1,4 @@
+import {acknowledgeAgentStop} from './application-stop';
 import {recoveryCommands,recoveryReportArrived} from './preparation-recovery';
 import {beginConnectionRenewal,renewalView,renewalActive} from './agent-connection-renewal';
 import {agentConnectionActive} from './agent-connection-policy';
@@ -127,10 +128,17 @@ export async function manualSubmitWorker(request:Request){try{
  for(let attempt=0;attempt<3;attempt++){
   const current=await load(user);stillConnected(current.state,user);
   const prior=current.state.applications?.find(a=>a.id===ids.requestId);
+  if(prior?.agentStop&&prior.claim?.id===ids.claimId&&prior.manualSubmission?.id===body?.id&&body&&body.event!=='confirmed'){
+   const changed=prior.agentStop.state!=='stopped'||!!body.report;
+   if(body.report)prior.report=mergeManualReport(prior.report,body.report);
+   acknowledgeAgentStop(prior,ids.claimId);
+   if(changed){try{await save(user,current.revision,current.state,'application_agent_stopped');}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}}
+   return response({session:{...prior.manualSubmission,state:'cancelled',openRequested:false}});
+  }
   if(body?.event==='cancelled'&&prior?.claim?.id===ids.claimId&&prior.manualSubmission?.id===body.id&&prior.manualSubmission.state==='cancelled'&&prior.status==='uncertain')return response({session:prior.manualSubmission});
   if(prior?.claim?.id===ids.claimId&&prior.status==='applied'&&prior.manualSubmission?.state==='confirmed'&&prior.manualSubmission.receipt&&(!body||prior.manualSubmission.id===body.id))return response({session:prior.manualSubmission});
   if(body?.event==='closed_before_submit'&&prior?.claim?.id===ids.claimId&&prior.manualSubmission?.id===body.id&&prior.manualSubmission.state==='closed_before_submit'&&closedBeforeSubmit(prior))return response({session:prior.manualSubmission});
-  const item=activeClaim(current.state,ids.requestId,ids.claimId);
+  const item=activeClaim(current.state,ids.requestId,ids.claimId,undefined,body?.event==='confirmed');
   if(!body)return response({session:manualSession(item)});
   if(body.challengeHosts.some(host=>!RECAPTCHA_HOSTS.includes(host)))throw new DomainError('Unsupported reCAPTCHA host.',409);
   const now=new Date().toISOString();let h=manualSession(item);
@@ -251,7 +259,10 @@ export async function verificationWorker(request:Request){try{
  const body=request.method==='POST'?claimBody.extend({id:z.string().uuid(),profileSyncVersion:z.literal(1).optional(),event:z.enum(['begin','opened','return_requested','resumed','cancelled','expired','failed']),persistent:z.literal(true).optional(),closeReturnsControl:z.literal(true).optional(),kind:z.enum(['question','input','recaptcha','challenge']).optional(),phase:z.enum(['before_submit','after_submit']).optional(),questions:z.array(z.string().trim().min(1).max(300)).max(10).optional(),challengeHosts:z.array(z.string().max(100)).max(7).optional(),code:z.enum(['incomplete','window_unavailable','session_changed','connection_lost']).optional()}).strict().parse(await json(request)):null;
  const ids=body||claimBody.parse({requestId:url.searchParams.get('requestId'),claimId:url.searchParams.get('claimId')});
  for(let attempt=0;attempt<3;attempt++){
-  const current=await load(user);stillConnected(current.state,user);const item=activeClaim(current.state,ids.requestId,ids.claimId);
+  const current=await load(user);stillConnected(current.state,user);
+  const stopped=current.state.applications?.find(a=>a.id===ids.requestId&&a.claim?.id===ids.claimId&&a.agentStop&&a.verificationHandoff);
+  if(stopped){const changed=stopped.agentStop!.state!=='stopped';acknowledgeAgentStop(stopped,ids.claimId);if(changed){try{await save(user,current.revision,current.state,'application_agent_stopped');}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}}return response({handoff:{...stopped.verificationHandoff,state:'cancelled'}});}
+  const item=activeClaim(current.state,ids.requestId,ids.claimId);
   if(!body)return response({handoff:currentHandoff(item)});
   if(!['failed','cancelled','expired'].includes(body.event))assertApplicationAuthorizationCurrent(current.state,item);
   if(['resumed','return_requested'].includes(body.event)||body.event==='begin'&&item.verificationHandoff?.id!==body.id)assertApplicationProfileCurrent(current.state,item);
@@ -370,6 +381,15 @@ export async function result(request:Request){try{
   const current=await load(user);stillConnected(current.state,user);
   const existing=current.state.applications?.find(a=>a.id===body.requestId);
   if(body.deliveryId&&resultDeliverySeen(existing,body.claimId,body.deliveryId,deliveryHash!))return response({recorded:true});
+  if(existing?.agentStop&&existing.claim?.id===body.claimId){
+   if(body.status==='applied'&&body.receipt&&body.evidence?.text.trim()){
+    // Same-claim evidence uses the normal confirmation validation; no browser action.
+    completeApplication(current.state,body);
+   }else if(body.report){existing.report=mergeManualReport(existing.report,body.report);rememberEmployerQuestions(current.state,existing,body.report,new Date().toISOString());}
+   if(existing.agentStop.claimId)acknowledgeAgentStop(existing,body.claimId);
+   if(body.deliveryId)existing.claim!.resultDelivery={id:body.deliveryId,hash:deliveryHash!};
+   try{await save(user,current.revision,current.state,'application_agent_stopped');return response({recorded:true});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}
+  }
   if(existing?.claim?.id===body.claimId&&existing.status==='applied'&&existing.manualSubmission?.state==='confirmed'&&existing.result?.evidence&&existing.manualSubmission.receipt){
    if(body.report){existing.report=mergeManualReport(existing.report,body.report);existing.report.manual_submission={...(existing.report.manual_submission as object),state:'confirmed'};rememberEmployerQuestions(current.state,existing,body.report,new Date().toISOString());}
    if(body.deliveryId)existing.claim!.resultDelivery={id:body.deliveryId,hash:deliveryHash!};

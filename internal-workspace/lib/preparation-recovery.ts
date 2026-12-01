@@ -4,13 +4,13 @@ import {persistentQuestionHandoff} from './verification-handoff';
 
 export type PreparationRecovery={id:string;claimId:string;state:'checking'|'blocked'|'session_recovered'|'report_recovered'|'prepared';at:string;expiresAt:string;message:string;checkedBy:string[];manualSubmitOnly:true;previousMessage?:string;reason?:'connection_expired'};
 export function interruptedPreparation(item:ApplicationRequest,now=Date.now()){
- return item.agentVersion===2&&!manualDisplaySession(item)&&!persistentQuestionHandoff(item)&&!hasSubmissionEvidence(item)&&
+ return !item.agentStop&&item.agentVersion===2&&!manualDisplaySession(item)&&!persistentQuestionHandoff(item)&&!hasSubmissionEvidence(item)&&
   (claimReportingInterrupted(item)||item.status==='processing'&&(!Number.isFinite(Date.parse(item.claim?.expiresAt||''))||Date.parse(item.claim!.expiresAt)<=now));
 }
 /** Only a completed, identified report for this claim establishes no employer writes. */
 export function verifiedUnsentPreparation(item:ApplicationRequest){
  const j=item.report?.journey as Record<string,unknown>|undefined;
- return !!item.claim?.resultDelivery&&['needs_attention','failed','uncertain'].includes(item.status)&&!hasSubmissionEvidence(item)&&!item.manualSubmission&&!item.verificationHandoff&&
+ return !item.agentStop&&!!item.claim?.resultDelivery&&['needs_attention','failed','uncertain'].includes(item.status)&&!hasSubmissionEvidence(item)&&!item.manualSubmission&&!item.verificationHandoff&&
   j?.version===1&&j.possible_delivery===false&&j.continue_click_attempts===0&&j.submit_click_attempts===0&&j.human_submit_observed===0&&j.manual_submit_observed===false;
 }
 export function beginPreparationRecovery(item:ApplicationRequest,id:string,claimId:string,at=new Date().toISOString()){
