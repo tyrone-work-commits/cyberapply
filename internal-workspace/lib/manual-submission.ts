@@ -1,4 +1,15 @@
 import {DomainError,type ApplicationRequest} from './cyber-domain';
+export const CLAIM_INTERRUPTED_MESSAGE='The runner connection ended before a preparation result was saved. No submission outcome is recorded. Keep this request paused while the original run is checked; do not start another application.';
+/** A lost claim is a technical interruption, never evidence of a Submit click. */
+export function claimReportingInterrupted(item:ApplicationRequest){
+ return item.status==='uncertain'&&!item.manualSubmission&&!item.verificationHandoff&&!!item.claim&&
+  [CLAIM_INTERRUPTED_MESSAGE,'The browser runner stopped reporting. Check the employer outcome before any retry.'].includes(item.result?.message||'');
+}
+export function hasSubmissionEvidence(item:ApplicationRequest){
+ const j=item.report?.journey as Record<string,unknown>|undefined,m=item.report?.manual_submission as Record<string,unknown>|undefined;
+ return !!(item.result?.receipt||item.result?.evidence||item.receiptVerification||item.manualSubmission?.receipt||j?.possible_delivery===true||j?.manual_submit_observed===true||
+  [j?.continue_click_attempts,j?.submit_click_attempts,j?.human_submit_observed,m?.human_submit_observed].some(value=>typeof value==='number'&&value>0));
+}
 export type ManualSubmission={id:string;claimId:string;state:'ready'|'needs_submit'|'closed_before_submit'|'closed_after_error'|'reopening'|'cancel_requested'|'cancelled'|'confirmed';at:string;updatedAt:string;challengeHosts:string[];approvedHosts:string[];openRequested?:boolean;reopenConfirmedAt?:string;receipt?:{url:string;text:string};browserSessionId?:string;browserHealthVersion?:1;openCommandId?:string;openRequestedAt?:string;openedCommandId?:string;openError?:'window_unavailable';browserExposedAt?:string;retryAfterErrorAt?:string;verificationStage?:'email_code';processingError?:{at:string;source:'browser'|'owner';httpStatus?:number}};
 export type ManualBrowserHealth={state:'checking'|'connected'|'not_reporting';open:'idle'|'pending'|'opened'|'failed'|'timed_out';canRestore:boolean;canConfirmUnsent?:boolean;lastSeenAt?:string;legacy?:boolean;recoveryPhase?:'queued'|'working'};
 export function lostManualRecoveryEligible(item:ApplicationRequest){

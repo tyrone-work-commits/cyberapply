@@ -18,7 +18,7 @@ export function storageReadRetryable(error:unknown){
 /** Fixed engine keywords only: never emit the underlying message or SQL. */
 export function storageFailureTags(error:unknown){
  const phrases=['no such table','no such column','too many sql variables','too many bound parameters','query too complex','response size','exceeded maximum','request too large','row too big','database is locked','database not found','execution timed out','query timeout','too many subrequests','too many requests','is not defined','cannot read properties','malformed json','syntax error','constraint failed','not authorized','d1_error','sqlite_error','d1_type_error','cpu time','memory limit','rate limit','query parameter','string length'];
- phrases.push('d1 db is overloaded','requests queued for too long','operation exceeded timeout','storage caused object to be reset','reset because its code was updated','replica disconnected','transient issue on remote node');
+ phrases.push('d1 db is overloaded','requests queued for too long','operation exceeded timeout','storage caused object to be reset','reset because its code was updated','replica disconnected','transient issue on remote node','cannot perform i/o on behalf of a different request','script will never generate a response','illegal invocation');
  const found=new Set<string>();let item=error;
  for(let depth=0;depth<3&&item&&typeof item==='object';depth++){const row=item as {message?:unknown;cause?:unknown};if(typeof row.message==='string')for(const phrase of phrases)if(row.message.toLowerCase().includes(phrase))found.add(phrase.replaceAll(' ','_'));item=row.cause;}
  return [...found];

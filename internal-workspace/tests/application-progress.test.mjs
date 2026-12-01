@@ -23,12 +23,19 @@ test('queued means waiting for the runner, without claiming work has started',()
  assert.equal(result.steps[1].state,'pending');assert.equal(result.steps[2].state,'pending');
  assert.deepEqual(result.events,[{label:'Apply requested',at}]);assert.equal(result.canQueue,false);
 });
-test('a current claim shows working; an expired or missing claim requires checking without a retry',()=>{
+test('a current claim shows working; an expired or missing claim shows interrupted preparation without a retry',()=>{
  const item=request({status:'processing',claim:{id:'claim',at,expiresAt:'2026-10-28T12:15:00.000Z'}});
  const active=applicationProgress(item,now);assert.equal(active.label,'Agent working');assert.equal(active.group,'in_progress');assert.equal(active.steps[1].state,'current');
  for(const partial of [{claim:undefined},{claim:{...item.claim,expiresAt:'not-a-date'}},{claim:{...item.claim,expiresAt:at}}]){
-  const stale=applicationProgress({...item,...partial},now);assert.equal(stale.group,'check_outcome');assert.equal(stale.canQueue,false);assert.match(stale.description,/stopped reporting/);
+  const stale=applicationProgress({...item,...partial},now);assert.equal(stale.group,'needs_you');assert.equal(stale.label,'Preparation interrupted');assert.equal(stale.canQueue,false);assert.match(stale.description,/stopped reporting/);assert.equal(stale.steps[2].state,'pending');
  }
+});
+
+test('existing timeout-only records no longer claim employer confirmation is pending',()=>{
+ const item=request({agentVersion:2,status:'uncertain',claim:{id:'claim',at,expiresAt:at},result:{at,message:'The browser runner stopped reporting. Check the employer outcome before any retry.'}}),before=structuredClone(item);
+ const p=applicationProgress(item,now);assert.equal(p.group,'needs_you');assert.equal(p.label,'Preparation interrupted');assert.equal(p.canQueue,false);assert.equal(p.steps[2].state,'pending');assert.equal(p.events.at(-1).label,'Preparation connection interrupted');assert.deepEqual(item,before);
+ for(const report of [{journey:{possible_delivery:true}},{journey:{submit_click_attempts:1}},{journey:{continue_click_attempts:1}},{journey:{human_submit_observed:1}},{manual_submission:{human_submit_observed:1}}])assert.equal(applicationProgress({...item,report},now).group,'check_outcome');
+ assert.equal(applicationProgress({...item,result:{...item.result,message:'An unknown employer outcome'}},now).group,'check_outcome');
 });
 test('an Applied flag without confirmation is never presented as confirmed',()=>{
  for(const result of [undefined,{at,message:'Submit clicked'},{at,message:'Unknown',receipt:'   ',evidence:{url:'javascript:alert(1)',text:'Thanks'}}]){

@@ -1,6 +1,6 @@
 import {preparedProfileKey} from './prepared-profile';
 import {persistentQuestionHandoff} from './verification-handoff';
-import {manualSession} from './manual-submission';
+import {manualSession,claimReportingInterrupted,hasSubmissionEvidence,CLAIM_INTERRUPTED_MESSAGE} from './manual-submission';
 import {rememberEmployerQuestions} from './employer-questions';
 import { DomainError, record, safeJobUrl, applicationProfile, getApplySettings, applicationPolicyIssue, applicationRunsToday, type State } from './cyber-domain';
 
@@ -8,7 +8,7 @@ export const MAX_PARALLEL_APPLICATIONS=10;
 export function claimApplication(state:State,at=new Date().toISOString(),parallel=false){
   if(!parallel&&state.applications?.some(item=>manualSession(item)||persistentQuestionHandoff(item)))return null;
   for(const item of state.applications||[])if(item.agentVersion===2&&item.status==='processing'&&item.claim&&!manualSession(item)&&!persistentQuestionHandoff(item)&&Date.parse(item.claim.expiresAt)<=Date.parse(at)){
-    item.status='uncertain';item.result={at,message:'The browser runner stopped reporting. Check the employer outcome before any retry.'};
+    item.status='uncertain';item.result={at,message:CLAIM_INTERRUPTED_MESSAGE};
   }
   if((state.applications||[]).filter(item=>item.agentVersion===2&&item.status==='processing').length>=(parallel?MAX_PARALLEL_APPLICATIONS:1))return null;
   const request=state.applications?.find(item=>item.agentVersion===2&&item.status==='queued'&&item.agentAuthorizedAt);
@@ -34,7 +34,15 @@ export function activeClaim(state:State,requestId:string,claimId:string,at=new D
   return request;
 }
 export function completeApplication(state:State,input:{requestId:string;claimId:string;status:'applied'|'needs_attention'|'uncertain'|'failed';message:string;receipt?:string;evidence?:{url:string;text:string};report?:Record<string,unknown>},at=new Date().toISOString()){
-  const request=activeClaim(state,input.requestId,input.claimId,at);
+  const original=state.applications?.find(item=>item.id===input.requestId&&item.agentVersion===2);
+  // Accept a delayed outcome from the original claim, even if its reporting
+  // lease elapsed. This endpoint records evidence only; it grants no browser,
+  // Continue, Submit or replay authorization and cannot revive another claim.
+  const late=!!original&&original.claim?.id===input.claimId&&!original.manualSubmission&&!original.verificationHandoff&&
+   (claimReportingInterrupted(original)||original.status==='processing'&&Date.parse(original.claim.expiresAt)<=Date.parse(at));
+  if(late&&hasSubmissionEvidence(original!)&&!['applied','uncertain'].includes(input.status))throw new DomainError('A prior submission may have occurred. A late report cannot clear its duplicate protection.',409);
+  const request=late?original!:activeClaim(state,input.requestId,input.claimId,at);
+  if(!request.cv||!state.attachments.some(file=>file.id===request.cv!.fileId))throw new DomainError('The CV for this claim is unavailable.',409);
   if(input.status==='applied'&&(!input.receipt||!input.evidence?.text.trim()||!safeJobUrl(input.evidence.url)))throw new DomainError('Applied requires an explicit employer confirmation and its URL.',409);
   request.status=input.status;request.result={at,message:input.message,...(input.receipt?{receipt:input.receipt}:{}),...(input.evidence?{evidence:input.evidence}:{})};
   if(input.report){request.report={...input.report,...(request.report?.restart_recovery?{restart_recovery:request.report.restart_recovery}:{})};rememberEmployerQuestions(state,request,input.report,at);}

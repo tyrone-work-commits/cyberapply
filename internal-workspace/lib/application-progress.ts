@@ -1,6 +1,6 @@
 import {currentHandoff,persistentQuestionHandoff} from './verification-handoff';
 import type { ApplicationRequest } from './cyber-domain';
-import {manualDisplaySession,type ManualBrowserHealth} from './manual-submission';
+import {manualDisplaySession,claimReportingInterrupted,hasSubmissionEvidence,type ManualBrowserHealth} from './manual-submission';
 
 export type ProgressGroup = 'in_progress' | 'needs_you' | 'submit_yourself' | 'applied' | 'check_outcome';
 type Step = {label:string;state:'done'|'current'|'pending'};
@@ -32,7 +32,8 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
   const persistentVerification=!!persistentQuestionHandoff(application);
   const lostClaim=status==='processing'&&!manual&&!persistentVerification&&(!Number.isFinite(expiresAt)||expiresAt<=now);
   const possibleDelivery=!!application.report?.journey&&typeof application.report.journey==='object'&&(application.report.journey as Record<string,unknown>).possible_delivery===true;
-  const checkOutcome=!manual&&(possibleDelivery&&!confirmed&&!persistentVerification||status==='uncertain'||lostClaim||(status==='applied'&&!confirmed));
+  const interrupted=!manual&&!persistentVerification&&!hasSubmissionEvidence(application)&&(lostClaim||claimReportingInterrupted(application));
+  const checkOutcome=!manual&&!interrupted&&(possibleDelivery&&!confirmed&&!persistentVerification||status==='uncertain'||lostClaim||(status==='applied'&&!confirmed));
   const journey=application.report?.journey as Record<string,unknown>|undefined;
   const recordedJourney=journey&&journey.version===1;
   const count=(key:string)=>recordedJourney&&Number.isSafeInteger(journey[key])&&(journey[key] as number)>=0?journey[key] as number:null;
@@ -69,6 +70,9 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
       else if(browserHealth.open==='timed_out'){label='Waiting for browser confirmation';description='The Open acknowledgement is delayed. Chrome may already be open; this is not a confirmed failure. The app is still checking the same browser, without restarting the application.';}
       else if(browserHealth.open==='pending'){label='Opening browser';description='Your Open request was saved. Waiting for this exact browser to confirm it opened.';}
     }
+  }else if(interrupted){
+    group='needs_you';label='Preparation interrupted';tone='warning';
+    description='The runner stopped reporting before a completed preparation report was saved. No final Submit or employer confirmation was recorded. This does not prove the form was unsent. Keep this request paused while the original run is checked; do not start another application. A Ready – submit it yourself step has not been confirmed.';
   }else if(checkOutcome){
     group='check_outcome';label='Awaiting confirmation';tone='neutral';
     description=lostClaim?'The agent stopped reporting before an outcome was confirmed. Check the employer website or your email account before trying again.':
@@ -108,12 +112,12 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
     {label:'Employer confirmation',state:confirmed?'done':checkOutcome?'current':'pending'},
   ];
   // An unknown outcome is a confirmation check, not proof of completed agent work.
-  if(checkOutcome)steps[1].state='pending';
+  if(checkOutcome||interrupted)steps[1].state='pending';
   const events:{label:string;at:string}[]=[];
   const add=(eventLabel:string,at?:string)=>{if(at&&Number.isFinite(Date.parse(at)))events.push({label:eventLabel,at});};
   add('Apply requested',application.at);
   add('Agent started',application.claim?.at);
-  if(application.result)add(confirmed?'Employer confirmation recorded':checkOutcome?'Outcome needs checking':status==='needs_attention'?'Agent requested your input':'Agent update recorded',application.result.at);
+  if(application.result)add(confirmed?'Employer confirmation recorded':interrupted?'Preparation connection interrupted':checkOutcome?'Outcome needs checking':status==='needs_attention'?'Agent requested your input':'Agent update recorded',application.result.at);
   events.sort((first,second)=>Date.parse(first.at)-Date.parse(second.at));
-  return {group,label,description,tone,canQueue:!manual&&!checkOutcome&&canQueue,actionEvidence,steps,events};
+  return {group,label,description,tone,canQueue:!manual&&!checkOutcome&&!interrupted&&canQueue,actionEvidence,steps,events};
 }
