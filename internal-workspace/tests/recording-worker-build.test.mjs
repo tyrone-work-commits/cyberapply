@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';import {readdir,readFile,stat} from 'nod
 const root='dist/client';async function files(dir){const entries=await readdir(dir,{withFileTypes:true});return (await Promise.all(entries.map(e=>e.isDirectory()?files(join(dir,e.name)):[join(dir,e.name)]))).flat();}
 const assets=await files(root),javascript=(await Promise.all(assets.filter(p=>p.endsWith('.js')).map(p=>readFile(p,'utf8')))).join('\n');
 assert.match(javascript,/new MediaSource/,'The production player must stream bounded checkpoints.');
-assert.match(javascript,/addSourceBuffer/);assert.match(javascript,/Live only/);
+assert.match(javascript,/addSourceBuffer/);assert.match(javascript,/Go live/);assert.match(javascript,/Live timeline controls/);
 assert.match(javascript,/watch-recording-/,'Saved recording actions must be packaged.');
 assert.match(javascript,/Download video/);
 assert.doesNotMatch(javascript,/new Worker\(new URL\([^)]*file:/,'Playback must not depend on a local worker path.');

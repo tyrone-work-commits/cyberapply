@@ -7,7 +7,7 @@ export type StreamPart={url:string;start:number;duration:number};
 export class RecordingStream{
  readonly url:string;private media=new MediaSource();private buffer:SourceBuffer|null=null;private loader=new RecordingLoader(undefined,1);
  private parts:StreamPart[]=[];private duration=0;private format:RecordingFormat|undefined;private disposed=false;private busy=false;private again=false;private loaded=new Set<string>();
- constructor(private video:HTMLVideoElement,private error:(message:string)=>void){
+ constructor(private video:HTMLVideoElement,private error:(message:string)=>void,private buffered?:()=>void){
   this.url=URL.createObjectURL(this.media);this.media.addEventListener('sourceopen',this.pump);video.addEventListener('timeupdate',this.pump);video.addEventListener('seeking',this.pump);
  }
  update(parts:StreamPart[],duration:number){this.parts=parts;this.duration=duration;void this.pump();}
@@ -22,6 +22,7 @@ export class RecordingStream{
   if(this.disposed||this.media.readyState!=='open'||!this.parts.length)return;
   if(this.busy){this.again=true;return;}this.busy=true;
   try{
+   if(this.buffer&&this.media.duration!==this.duration)this.media.duration=this.duration;
    const time=this.video.currentTime,wanted=this.parts.filter(part=>part.start+part.duration>Math.max(0,time-15)&&part.start<Math.min(this.duration,time+30));
    const begin=wanted[0]?.start||0,end=wanted.at(-1)?wanted.at(-1)!.start+wanted.at(-1)!.duration:this.duration;
    if(this.buffer){
@@ -46,6 +47,7 @@ export class RecordingStream{
     await this.change(()=>this.buffer!.appendBuffer(fragment.media));this.loaded.add(part.url);
     if(Math.abs(this.video.currentTime-time)>15){this.again=true;break;}
    }
+   if(!this.disposed)this.buffered?.();
   }catch(e){if(!this.disposed)this.error((e as Error).message);}
   finally{this.busy=false;if(this.again&&!this.disposed){this.again=false;queueMicrotask(()=>void this.pump());}}
  };

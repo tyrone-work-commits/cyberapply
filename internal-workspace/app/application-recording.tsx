@@ -15,9 +15,10 @@ export function ApplicationRecording({requestId,onClose,embedded=false,dvr=false
  const [media,setMedia]=useState({requestId:'',url:'',signature:'',preview:false,offset:0}),[preparing,setPreparing]=useState(false),[playbackError,setPlaybackError]=useState(''),[mediaRetry,setMediaRetry]=useState(0);
  const follow=useRef(dvr),swapping=useRef(false),seekTarget=useRef<number|null>(null),pendingJump=useRef(false),stream=useRef<RecordingStream|null>(null);
  const [dvrMode,setDvrMode]=useState<'live'|'history'>(dvr?'live':'history'),[atEnd,setAtEnd]=useState(false);
+ const latestDuration=useRef(0);
  const close=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null),generation=useRef(0),snapshotRequest=useRef(''),retries=useRef(0);
  const base=(library?'/api/private-videos/media':'/api/applications/recordings')+'?requestId='+encodeURIComponent(requestId);
- useEffect(()=>{setSnapshot(null);retries.current=0;return()=>{stream.current?.close();stream.current=null;};},[requestId]);
+ useEffect(()=>{setSnapshot(null);retries.current=0;follow.current=dvr;pendingJump.current=false;setDvrMode(dvr?'live':'history');setAtEnd(false);return()=>{stream.current?.close();stream.current=null;};},[requestId]);
  useEffect(()=>{if(!onClose)return;const query=matchMedia('(max-width:600px)'),update=()=>setMobile(query.matches);update();query.addEventListener('change',update);return()=>query.removeEventListener('change',update);},[onClose]);
  useEffect(()=>{
   if(!mobile)return;const overflow=document.body.style.overflow,shell=document.querySelector<HTMLElement>('.app-shell'),inert=shell?.inert;
@@ -42,6 +43,7 @@ export function ApplicationRecording({requestId,onClose,embedded=false,dvr=false
  const availability=recordingAvailability(currentSnapshot),showFootage=dvr||library||availability.ready;
  let timeline:ReturnType<typeof applicationRecordingTimeline>=null,timelineError='';
  try{if(currentSnapshot&&showFootage)timeline=applicationRecordingTimeline(currentSnapshot);}catch(error){timelineError=(error as Error).message;}
+ latestDuration.current=timeline?.duration||0;
  const signature=JSON.stringify(timeline?.parts.map(part=>[part.attempt,part.part,part.duration,part.size])||[]);
  const canDownload=!!timeline&&!timelineError&&(library||availability.ready);
  const downloadName='CyberApply-'+([snapshot?.employer.company,snapshot?.employer.title].filter(Boolean).join('-')||requestId).replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,130)+'.mp4';
@@ -55,7 +57,14 @@ export function ApplicationRecording({requestId,onClose,embedded=false,dvr=false
   if(typeof MediaSource==='undefined'){setPlaybackError('Use an updated browser to watch this video, or download the finished recording.');return;}
   setPreparing(true);setPlaybackError('');swapping.current=true;
   resume.current={requestId,time:dvr&&follow.current?dvrTarget('live',timeline!.duration):0,paused:false};
-  const player=new RecordingStream(node,message=>{setPreparing(false);setPlaybackError(message);});stream.current=player;
+  const player=new RecordingStream(node,message=>{setPreparing(false);setPlaybackError(message);},()=>{
+   // Resume at the old end when new footage arrives. Never seek over work or
+   // restart playback after the user pauses/rewinds into history.
+   if(dvr&&pendingJump.current&&!swapping.current){jump();return;}
+   if(dvr&&follow.current&&!swapping.current&&node.readyState>=2&&Number.isFinite(node.duration)&&node.currentTime<node.duration-.1){
+    setAtEnd(false);if(node.paused)void node.play().catch(()=>{});
+   }
+  });stream.current=player;
   player.update(partsForStream(),timeline!.duration);
   setMedia({requestId,url:player.url,signature:'stream',preview:false,offset:0});
   return()=>{player.close();if(stream.current===player)stream.current=null;};
@@ -71,7 +80,8 @@ export function ApplicationRecording({requestId,onClose,embedded=false,dvr=false
  function jump(){
   follow.current=true;setDvrMode('live');setAtEnd(false);
   const node=video.current;if(!node||node.readyState<1){pendingJump.current=true;return;}
-  pendingJump.current=false;const target=dvrTarget('live',node.duration);seekTarget.current=target;node.currentTime=target;void node.play().catch(()=>{});
+  if(node.duration+.05<latestDuration.current){pendingJump.current=true;return;}
+  pendingJump.current=false;const target=dvrTarget('live',latestDuration.current||node.duration);seekTarget.current=target;node.currentTime=target;void node.play().catch(()=>{});
  }
  function loaded(){
   const node=video.current,saved=resume.current;if(!node||saved.requestId!==requestId)return;swapping.current=false;setPreparing(false);
