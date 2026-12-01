@@ -1,4 +1,5 @@
 import {recoveryCommands,recoveryReportArrived} from './preparation-recovery';
+import {renewAgentConnection} from './agent-connection-renewal';
 import {assertPrivateVideoAvailable,privateVideoContext,privateVideoWorkerItem,rememberPrivateVideoTitle} from './private-videos';
 import {resilientDatabase} from './storage-reads';
 import {SAVED_RECORDINGS_ENABLED,RECORDINGS_DISABLED_MESSAGE,discardRecordingBody} from './recording-policy';
@@ -284,9 +285,14 @@ export async function pair(request:Request){try{
     record(current.state,'disconnect_application_agent','Disconnected the CV application agent.','interface');
     await save(user,current.revision,current.state,'disconnect_application_agent');return response({connected:false,enabled:false});
   }
-  const body=z.object({revision:z.number().int().optional(),enabled:z.literal(true),confirmation:z.literal('AUTHORIZE_CV_APPLICATIONS')}).strict().parse(await json(request));
+  const body=z.object({revision:z.number().int().optional(),enabled:z.literal(true),confirmation:z.literal('AUTHORIZE_CV_APPLICATIONS'),renewExisting:z.literal(true).optional()}).strict().parse(await json(request));
   if(body.revision!==undefined&&body.revision!==current.revision)throw new DomainError('Reload Settings before reconnecting.',409);
-  if(current.state.applications?.some(item=>item.agentVersion===2&&item.status==='processing'))throw new DomainError('Disconnect and check the in-progress application before creating another connection.',409);
+  if(body.renewExisting){
+    const before=config?.expiresAt,renewed=renewAgentConnection(current.state);
+    if(renewed.expiresAt!==before){record(current.state,'renew_application_agent','Renewed the existing agent connection; original application browsers and claims were retained.','interface');await save(user,current.revision,current.state,'renew_application_agent');}
+    return response({renewed:true,expiresAt:renewed.expiresAt,connected:true,enabled:true});
+  }
+  if(current.state.applications?.some(item=>item.agentVersion===2&&item.status==='processing'))throw new DomainError('An application is in progress. Use Renew existing connection to retain its browser and token; do not disconnect it just to reconnect.',409);
   const owner=btoa(String.fromCharCode(...new TextEncoder().encode(user.userId))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   const token=`ca2.${owner}.${Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('')}`;
   const at=new Date().toISOString(),expiresAt=new Date(Date.now()+30*86400_000).toISOString();
