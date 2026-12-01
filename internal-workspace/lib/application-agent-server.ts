@@ -1,3 +1,4 @@
+import {recoveryCommands,recoveryReportArrived} from './preparation-recovery';
 import {assertPrivateVideoAvailable,privateVideoContext,privateVideoWorkerItem,rememberPrivateVideoTitle} from './private-videos';
 import {resilientDatabase} from './storage-reads';
 import {SAVED_RECORDINGS_ENABLED,RECORDINGS_DISABLED_MESSAGE,discardRecordingBody} from './recording-policy';
@@ -35,6 +36,7 @@ async function json(request:Request){
 }
 function sameOrigin(request:Request){const origin=request.headers.get('origin');if(origin&&origin!==new URL(request.url).origin)throw new DomainError('Cross-origin writes are not allowed.',403);}
 function presenceDb(){if(!env.DB)throw new DomainError('Background status storage is unavailable.',503);return resilientDatabase(env.DB);}
+export async function applicationWorker(request:Request){return worker(request);}
 async function worker(request:Request){
   const token=request.headers.get('authorization')?.replace(/^Bearer /,'')||'';
   const match=/^ca2\.([A-Za-z0-9_-]+)\.([a-f0-9]{64})$/.exec(token);
@@ -321,7 +323,7 @@ export async function claim(request:Request){try{
         const bytes=new Uint8Array(await object.arrayBuffer()),extracted=await extractResume(bytes,file.name);
         if(item.coverLetter&&capability?.coverLetterVersion!==1)throw new Error('cover_letter_runner_update');
         item.cvSha256=await digest(bytes);
-        task={requestId:item.id,claimId:item.claim!.id,resultDeliveryVersion:1,claimHeartbeatVersion:1,profileAnswersVersion:5,manualSubmitVersion:4,applicantProfile:item.applicantProfile,job:{id:job.id,title:job.title,company:job.company,description:job.description,url:job.url,applyUrl:job.applyUrl,location:job.location,source:job.source},cv:{id:file.id,name:file.name,type:file.type,sha256:item.cvSha256,text:extracted.text},confirmedAnswers:item.confirmedAnswers||[],...(item.coverLetter?{coverLetter:{text:item.coverLetter.text,name:item.coverLetter.name,type:item.coverLetter.type,sha256:item.coverLetter.sha256,version:item.coverLetter.version}}:{}),expiresAt:item.claim!.expiresAt};
+        task={requestId:item.id,claimId:item.claim!.id,...(item.preparationRecovery?.manualSubmitOnly?{manualFinalSubmitOnly:true}:{}),resultDeliveryVersion:1,claimHeartbeatVersion:1,profileAnswersVersion:5,manualSubmitVersion:4,applicantProfile:item.applicantProfile,job:{id:job.id,title:job.title,company:job.company,description:job.description,url:job.url,applyUrl:job.applyUrl,location:job.location,source:job.source},cv:{id:file.id,name:file.name,type:file.type,sha256:item.cvSha256,text:extracted.text},confirmedAnswers:item.confirmedAnswers||[],...(item.coverLetter?{coverLetter:{text:item.coverLetter.text,name:item.coverLetter.name,type:item.coverLetter.type,sha256:item.coverLetter.sha256,version:item.coverLetter.version}}:{}),expiresAt:item.claim!.expiresAt};
       }catch(error){item.status='needs_attention';item.result={at:new Date().toISOString(),message:error instanceof Error&&error.message==='cover_letter_runner_update'?'Update your browser runner to use the reviewed cover-letter attachment. No employer submission was started.':'The chosen CV or reviewed cover letter could not be read. Check the saved materials before continuing.'};}
     }
     try{await save(user,current.revision,current.state,'application_agent_claim');return response({task});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}
@@ -366,7 +368,7 @@ export async function result(request:Request){try{
   }
   if(existing?.claim?.id===body.claimId&&existing.manualSubmission?.state==='closed_before_submit'&&closedBeforeSubmit(existing))return response({recorded:true});
   if(existing?.claim?.id===body.claimId&&existing.status==='uncertain'&&existing.manualSubmission?.state==='cancelled')return response({recorded:true});
-  const completed=completeApplication(current.state,body);
+  const completed=completeApplication(current.state,body);recoveryReportArrived(completed);
   if(body.deliveryId)completed.claim!.resultDelivery={id:body.deliveryId,hash:deliveryHash!};
   queueMissingLocationChoices(current.state,body.requestId);
   try{await save(user,current.revision,current.state,'application_agent_result');return response({recorded:true});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}
@@ -390,14 +392,14 @@ export async function learnQuestions(request:Request){try{
 }catch(error){return failure(error);}}
 
 export async function heartbeat(request:Request){try{
- const user=await worker(request),body=z.object({state:z.enum(['checking','running','working','reconnect_required','waiting_for_connection','needs_review','stopped'])}).strict().parse(await json(request));
+ const user=await worker(request),body=z.object({state:z.enum(['checking','running','working','reconnect_required','waiting_for_connection','needs_review','stopped']),recoveryVersion:z.literal(1).optional(),workerId:z.string().uuid().optional()}).strict().parse(await json(request));
  let current=await load(user);stillConnected(current.state,user);
  const at=new Date().toISOString();
  await presenceDb().prepare('INSERT INTO cyber_agent_presence (owner_id,token_hash,state,seen_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET token_hash=excluded.token_hash,state=excluded.state,seen_at=excluded.seen_at').bind(user.userId,user.agentHash,body.state,at).run();
  const rows=await presenceDb().prepare('SELECT * FROM cyber_application_browser_windows WHERE owner_id=? ORDER BY seen_at DESC LIMIT 1000').bind(user.userId).all<import('./application-browser-window').BrowserWindowRow>();
  if(body.state!=='stopped'&&current.state.applications?.some(item=>canAutomaticallyRecoverBrowser(user.userId,item,rows.results.find(row=>row.request_id===item.id)||null))){try{await recoverExpiredBrowserSessions(user,user.agentHash);current=await load(user);}catch{ /* Preserve heartbeat availability; a later check or optional button can retry recovery. */ }}
  const health=Object.fromEntries((current.state.applications||[]).filter(item=>!!manualSession(item)).map(item=>[item.id,manualBrowserHealth(user.userId,item,rows.results.find(row=>row.request_id===item.id)||null)]));
- return response({received:true,at,notices:body.state==='stopped'?[]:desktopNotices(current.state,Date.now(),health)});
+ return response({received:true,at,notices:body.state==='stopped'?[]:desktopNotices(current.state,Date.now(),health),...(body.recoveryVersion===1&&body.workerId&&body.state!=='stopped'?{recoveryChecks:recoveryCommands(current.state.applications||[],body.workerId)}:{})});
 }catch(error){return failure(error);}}
 
 // Read-only H.264 video uses a bounded private ring, outside workspace history.

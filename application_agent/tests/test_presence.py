@@ -36,7 +36,7 @@ class PresenceTests(unittest.TestCase):
    with patch('application_agent.presence.protect',return_value=json.dumps(bundle).encode()),patch('application_agent.presence.call_site') as call:
     presence.publish(path,'https://example.test','working')
     args,kwargs=call.call_args
-    self.assertEqual(args[2],'/api/application-agent/heartbeat');self.assertEqual(args[3],{'state':'working'});self.assertEqual(kwargs['timeout'],8)
+    self.assertEqual(args[2],'/api/application-agent/heartbeat');self.assertEqual(args[3]['state'],'working');self.assertEqual(args[3]['recoveryVersion'],1);self.assertTrue(args[3]['workerId']);self.assertEqual(kwargs['timeout'],8)
     self.assertNotIn('private',args[2]);self.assertEqual(kwargs['site_access_token'],'private')
  def test_monitor_reports_during_work_and_stops_cleanly(self):
   with TemporaryDirectory() as folder:

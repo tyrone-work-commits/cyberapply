@@ -176,10 +176,11 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
             from .login_sessions import LoginSessions
             sessions=LoginSessions(site,token.split('.')[1])
         from .claim_heartbeat import ClaimHeartbeat
+        from .preparation_recovery import scope_key
         with ClaimHeartbeat(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=8),task):
             result = execute_application(task, cv_bytes, submit=submit, allowed_hosts=allowed_hosts, before_submit=authorize,
                                      browser_channel=None if browser_channel=='chromium' else browser_channel,
-                                     session_store=sessions,interactive_login=submit,live_watch=watch,cover_letter_bytes=cover_letter_bytes,verification_handler=handoff,browser_window=BrowserWindow(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=4),task) if submit else None,manual_submit_handler=ManualSubmit(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=8),task,**({'notify':None} if background_notifications else {})) if submit else None)
+                                     session_store=sessions,interactive_login=submit,live_watch=watch,cover_letter_bytes=cover_letter_bytes,verification_handler=handoff,browser_window=BrowserWindow(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=4),task,recovery_scope=scope_key(site,token)) if submit else None,manual_submit_handler=ManualSubmit(lambda path,body:call_site(site,token,path,body,site_access_token=site_access_token,timeout=8),task,**({'notify':None} if background_notifications else {})) if submit else None)
     except Exception:
         result = {"status":"failed", "message":"The selected CV or reviewed cover letter could not be read. No employer submission was attempted."}
     finally:

@@ -891,7 +891,7 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                     if frame.locator('input:invalid:visible, textarea:invalid:visible, select:invalid:visible').count():
                         raise ApplicationAttention("The employer rejected a field value or revealed another required answer. Review the form.")
                 buttons, associated_buttons = [], []
-                manual_policy=protected_form(page,bool(feed_source) or bool(hosts.intersection(set().union(*APPLICATION_HOST_GROUPS[:2])))) or 'employer_verification' in report
+                manual_policy=payload.get('manualFinalSubmitOnly') is True or protected_form(page,bool(feed_source) or bool(hosts.intersection(set().union(*APPLICATION_HOST_GROUPS[:2])))) or 'employer_verification' in report
                 for fidx, frame in enumerate(frames):
                     prepared=[key.split(':',1)[1] for key in expected_values if key.startswith(f'{fidx}:')]
                     candidates = frame.locator('button:visible, input[type="submit"]:visible, input[type="button"]:visible')
@@ -969,7 +969,7 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                 if before_submit is None or before_submit() is not True:
                     raise ApplicationAttention("This request no longer has current submission authorization. Review it in CyberApply.")
                 verify_expected()
-                manual_required=manual_policy or protected_form(page)
+                manual_required=payload.get('manualFinalSubmitOnly') is True or manual_policy or protected_form(page)
                 if manual_required:
                     if not manual_submit_handler:
                         return finish('needs_attention','Ready – submit it yourself. Update/connect the visible CyberApply runner to keep this exact browser open. The agent did not click Submit.',report)

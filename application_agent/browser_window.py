@@ -3,11 +3,13 @@ import threading
 from uuid import uuid4
 
 class BrowserWindow:
-    def __init__(self,call,task,interval=2):
-        self.call=call;self.ids={k:task[k] for k in ('requestId','claimId')};self.session_id=str(uuid4());self.interval=interval
+    def __init__(self,call,task,interval=2,recovery_scope=None):
+        self.recovery_scope=recovery_scope;self.task=task;self.call=call;self.ids={k:task[k] for k in ('requestId','claimId')};self.session_id=str(uuid4());self.interval=interval
         self.stop=threading.Event();self.lock=threading.Lock();self.pending=None;self.handled=None;self.error=None;self.registered=False;self.thread=None;self.page=None;self.context=None
     def attach(self,context,page):
         self.context,self.page=context,page
+        from .preparation_recovery import register
+        register(self,self.task)
         self.thread=threading.Thread(target=self._sync,name='CyberApply browser window status',daemon=True);self.thread.start()
     def _exchange(self,event):
         with self.lock:ack=self.handled;error=self.error
@@ -30,6 +32,8 @@ class BrowserWindow:
         except Exception:error='window_unavailable'
         with self.lock:self.handled=requested;self.error=error
     def close(self):
+        from .preparation_recovery import unregister
+        unregister(self)
         self.suspend()
         if self.registered:
             try:self._exchange('closed')

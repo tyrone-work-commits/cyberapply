@@ -11,10 +11,12 @@ def publish(folder,site,state,connection=None):
     if state not in ALLOWED:raise ValueError('Unknown runner state.')
     raw=connection if connection is not None else protect((folder/'connection.dat').read_bytes(),decrypt=True).decode('utf-8')
     token,service=parse_connection(raw,site)
-    reply=call_site(site,token,'/api/application-agent/heartbeat',{'state':state},site_access_token=service,timeout=8)
+    from .preparation_recovery import WORKER_ID,handle_checks
+    reply=call_site(site,token,'/api/application-agent/heartbeat',{'state':state,'recoveryVersion':1,'workerId':WORKER_ID},site_access_token=service,timeout=8)
     # Recover saved metadata even while another browser waits for manual input.
     from .result_delivery import flush_pending
     flush_pending(site,token,lambda path,body:call_site(site,token,path,body,site_access_token=service,timeout=8))
+    if state!='stopped':handle_checks(reply.get('recoveryChecks',[]),site,token,lambda path,body:call_site(site,token,path,body,site_access_token=service,timeout=8))
     return reply
 
 def start(folder,site,interval=20,get_connection=None,on_notices=None):

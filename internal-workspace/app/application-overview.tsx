@@ -1,4 +1,5 @@
 "use client";
+import {ApplicationPreparationRecovery} from './application-preparation-recovery';
 import {ApplicationSessionRecovery,useApplicationSessionRecovery} from './application-session-recovery';
 import {ApplicationBrowserButton} from './application-browser-button';
 import {ApplicationManualSubmit} from './application-manual-submit';
@@ -35,8 +36,8 @@ function timestamp(value:string){return new Date(value).toLocaleString(undefined
 const filters:[ProgressGroup|'all',string][]=[['all','All applications'],['in_progress','In progress'],['needs_you','Needs you'],['submit_yourself','Submit yourself'],['applied','Applied'],['check_outcome','Awaiting confirmation']];
 
 export function ApplicationOverview(props:Parameters<typeof ApplicationOverviewBody>[0]){return <ApplicationProfileSyncProvider enabled={props.applications.some(a=>!!a.applicantProfile&&!['applied','uncertain','failed'].includes(a.status))}><ApplicationOverviewBody {...props}/></ApplicationProfileSyncProvider>;}
-function ApplicationOverviewBody({settingsOpen,onCloseSettings,applications,jobs,drafts,files,selectedCvId,agentEnabled,lastSeenAt,busy,onRefresh,onRefreshChoices,onChooseCv,onExplore,onQueue,onAnswer,onClear,onRestore,onDelete,legacyDeleted,clearedCount=0,employerQuestions=[],accountProfile}:{
- settingsOpen:boolean;onCloseSettings:()=>void;
+function ApplicationOverviewBody({onRecoveryUpdated,settingsOpen,onCloseSettings,applications,jobs,drafts,files,selectedCvId,agentEnabled,lastSeenAt,busy,onRefresh,onRefreshChoices,onChooseCv,onExplore,onQueue,onAnswer,onClear,onRestore,onDelete,legacyDeleted,clearedCount=0,employerQuestions=[],accountProfile}:{
+ onRecoveryUpdated:()=>Promise<void>;settingsOpen:boolean;onCloseSettings:()=>void;
  employerQuestions?:EmployerQuestion[];
  accountProfile?:AccountProfile;
  applications:ApplicationRequest[];jobs:Job[];drafts:Draft[];files:Attachment[];selectedCvId?:string;agentEnabled:boolean;lastSeenAt?:string;busy:boolean;
@@ -117,6 +118,7 @@ function ApplicationOverviewBody({settingsOpen,onCloseSettings,applications,jobs
     {!!progress.actionEvidence.length&&<section className="application-detail-section" aria-label="Recorded agent actions"><h4>Recorded agent actions</h4><ul>{progress.actionEvidence.map(text=><li key={text}>{text}</li>)}</ul></section>}
     <dl className="application-request-facts"><div><dt>CV for this application</dt><dd>{application.cv?.name||'No CV attached'}{application.cv&&!attachedFile&&<small>Original file unavailable</small>}</dd></div><div><dt>Vacancy source</dt><dd>{sourceName(job)}{sourceUrl&&<a href={sourceUrl} target="_blank" rel="noopener noreferrer">View vacancy<ExternalLink size={12}/></a>}</dd></div><div><dt>Requested</dt><dd>{timestamp(application.at)}</dd></div></dl>
     {progress.group==='applied'&&<div className="application-confirmation"><ShieldCheck size={19}/><div><strong>Confirmation saved</strong><p>{application.result?.receipt||confirmation?.text}</p>{confirmationUrl&&<a href={confirmationUrl} target="_blank" rel="noopener noreferrer">Open confirmation page<ExternalLink size={12}/></a>}<small>{application.receiptVerification?`Matched the role, employer, recipient, date and authenticated sender. Received ${timestamp(application.receiptVerification.receivedAt)}.`:'The browser agent recorded this evidence. Check your email for any employer follow-up.'}</small></div></div>}
+    <ApplicationPreparationRecovery application={application} busy={busy} onChanged={onRecoveryUpdated}/>
     <ApplicationProfileSync application={application}/>
     {application.status==='processing'&&!handoffInQuestions&&<ApplicationVerificationHandoff requestId={application.id}/>}
     {(application.status==='processing'||manualDisplaySession(application))&&<ApplicationManualSubmit requestId={application.id} onHealth={next=>reportHealth(application.id,next)}/>}

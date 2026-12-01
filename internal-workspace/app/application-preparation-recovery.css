@@ -1,0 +1,5 @@
+.application-preparation-recovery{margin:1rem 0;padding:1rem;border:1px solid var(--line,#d9dee6);border-radius:16px;min-width:0}
+.application-preparation-recovery p,.application-preparation-recovery strong{overflow-wrap:anywhere}
+.application-preparation-recovery .button{max-width:100%;white-space:normal}
+.application-preparation-recovery [role=status]{margin-bottom:0}
+.application-preparation-recovery [role=alert]{color:#b42318}
