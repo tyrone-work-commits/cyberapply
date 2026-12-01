@@ -91,6 +91,7 @@ class ManualSubmit:
                 if status is not None:http_error=status
         if callable(getattr(page,'on',None)):page.on('response',response_observed)
         while True:
+            if getattr(control,'connection_pause',None):control.connection_pause.check()
             # Only this handoff's checkbox-confirmed open command may focus it.
             closed=page.is_closed()
             frames=[] if closed else [f for f in page.frames if (urlsplit(f.url).hostname or '').lower() in hosts]

@@ -147,7 +147,7 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
         if not parallel and run_location_capture(site,token,call_site,site_access_token,browser_channel,on_state):return True
     except HTTPError as error:
         if error.code!=404:raise
-    task = call_site(site, token, "/api/application-agent/claim", {"profileAnswersVersion":5,"manualSubmitVersion":4,"verificationHandoffVersion":2,"coverLetterVersion":1,**({'parallelApplicationsVersion':1} if parallel else {})}, site_access_token=site_access_token)["task"]
+    task = call_site(site, token, "/api/application-agent/claim", {"profileAnswersVersion":5,"manualSubmitVersion":4,"verificationHandoffVersion":2,"coverLetterVersion":1,"renewalPauseVersion":1,**({'parallelApplicationsVersion':1} if parallel else {})}, site_access_token=site_access_token)["task"]
     if not task:
         if not parallel:maybe_refresh_sources(site,token,site_access_token)
         return False

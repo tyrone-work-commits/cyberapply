@@ -1,7 +1,8 @@
 // Loopback-only fictional owner; no employer navigation or real credentials.
 import assert from'node:assert/strict';import{randomUUID}from'node:crypto';
+import{execFileSync}from'node:child_process';
 const base=process.env.CYBER_TEST_BASE;if(!base||!['127.0.0.1','localhost'].includes(new URL(base).hostname))throw Error('Loopback only.');
-const auth={'oai-authenticated-user-id':'renewal-'+randomUUID(),'oai-authenticated-user-email':'fictional@example.test'};let checks=0,current;
+const owner='renewal-'+randomUUID(),auth={'oai-authenticated-user-id':owner,'oai-authenticated-user-email':'fictional@example.test'};let checks=0,current;
 const eq=(a,b)=>{assert.deepEqual(a,b);checks++;};
 async function call(path,{body,headers=auth}={}){const r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{...headers,...(body&&!(body instanceof FormData)?{'Content-Type':'application/json'}:{})},body:body instanceof FormData?body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});return{status:r.status,data:await r.json()};}
 async function load(){return current=(await call('/api/workspace')).data;}
@@ -13,14 +14,33 @@ const upload=new FormData();upload.set('revision',String(current.revision));uplo
 const paired=await call(pairPath,{body:authorize});eq(paired.status,200);const worker={Authorization:'Bearer '+JSON.parse(paired.data.token).token};
 const url='https://fixture.example/'+randomUUID();await act({type:'add_job',title:'Fictional renewal role',company:'Isolated test fixture',location:'Remote',workMode:'Remote',url,description:'Fictional test only.',skills:[]});
 await act({type:'decide_job',jobId:current.state.jobs.find(j=>j.url===url).id,decision:'apply'});
-const task=(await call('/api/application-agent/claim',{headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2,coverLetterVersion:1,parallelApplicationsVersion:1}})).data.task;assert.ok(task);checks++;
+const task=(await call('/api/application-agent/claim',{headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2,coverLetterVersion:1,parallelApplicationsVersion:1,renewalPauseVersion:1}})).data.task;assert.ok(task);checks++;eq(task.renewalPauseVersion,1);
+// Expire only this generated loopback fixture's credential; never run against a hosted DB.
+execFileSync('../.venv/Scripts/python.exe',['-c',`import sqlite3,sys,re
+from pathlib import Path
+owner=sys.argv[1]
+assert re.fullmatch(r'renewal-[a-f0-9-]{36}',owner)
+found=False
+for path in Path('.wrangler/state').rglob('*.sqlite'):
+ c=sqlite3.connect(path,timeout=5)
+ if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cyber_workspaces'").fetchone() and c.execute('SELECT 1 FROM cyber_workspaces WHERE owner_id=?',(owner,)).fetchone():
+  c.execute("UPDATE cyber_workspaces SET payload=json_set(payload,'$.newApplicationAgent.expiresAt',?) WHERE owner_id=?",('2026-01-01T00:00:00.000Z',owner));c.commit();found=True
+ c.close()
+assert found
+`,owner],{stdio:'pipe',timeout:30000});
 const before=structuredClone((await load()).state);
 const blocked=await call(pairPath,{body:authorize});eq(blocked.status,409);assert.match(blocked.data.error,/Renew existing connection/);checks++;
-const renewed=await call(pairPath,{body:renew});eq(renewed.status,200);eq(renewed.data.renewed,true);eq(renewed.data.token,undefined);
+const renewed=await call(pairPath,{body:{...renew,operationId:randomUUID()}});eq(renewed.status,200);eq(renewed.data.renewed,false);eq(renewed.data.renewal.state,'pausing');eq(renewed.data.token,undefined);eq((await load()).state.newApplicationAgent.expiresAt,before.newApplicationAgent.expiresAt);
+const ids={requestId:task.requestId,claimId:task.claimId,operationId:renewed.data.renewal.id};
+const gate=body=>call('/api/application-agent/renewal',{headers:worker,body:{...ids,...body}});
+eq((await gate({event:'poll'})).data.command,'pause');
+eq((await gate({event:'paused',claimId:randomUUID()})).status,409);
+eq((await gate({event:'paused'})).data.command,'resume');
+eq((await gate({event:'resumed'})).status,200);eq((await call(pairPath)).data.renewal.state,'complete');
 const after=(await load()).state;eq(after.applications,before.applications);eq(after.attachments,before.attachments);eq(after.accountProfile,before.accountProfile);eq(after.newApplicationAgent.tokenHash,before.newApplicationAgent.tokenHash);eq(after.newApplicationAgent.issuedAt,before.newApplicationAgent.issuedAt);eq(after.selectedCvId,before.selectedCvId);
 eq((await call('/api/application-agent/heartbeat',{headers:worker,body:{state:'working'}})).status,200);
 eq((await call('/api/application-agent/claim',{headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2,coverLetterVersion:1,parallelApplicationsVersion:1}})).data.task,null);
 const other={'oai-authenticated-user-id':'other-'+randomUUID(),'oai-authenticated-user-email':'other@example.test'};eq((await call('/api/workspace',{headers:other})).status,200);eq((await call(pairPath,{body:renew,headers:other})).status,409);
 const revoked=await fetch(base+pairPath,{method:'DELETE',headers:auth,signal:AbortSignal.timeout(20000)});eq(revoked.status,200);eq((await call(pairPath,{body:renew})).status,409);
 eq((await call(pairPath,{body:renew,headers:{...auth,Origin:'https://different.example'}})).status,403);
-console.log(`PASS ${checks} renewal HTTP checks: same token and claim retained, old worker authorized, owner/origin isolation, replacement still blocked and disconnected renewal refused. No employer contacted.`);
+console.log(`PASS ${checks} renewal HTTP checks: expired-token pause-only metadata, original claim retained, pause before renewal, same-token resume, owner/origin isolation, replacement still blocked and disconnected renewal refused. No employer contacted.`);

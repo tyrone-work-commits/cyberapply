@@ -4,6 +4,8 @@ from uuid import uuid4
 
 class BrowserWindow:
     def __init__(self,call,task,interval=2,recovery_scope=None):
+        from .connection_pause import ConnectionPause
+        self.connection_pause=ConnectionPause(call,task)
         self.recovery_scope=recovery_scope;self.task=task;self.call=call;self.ids={k:task[k] for k in ('requestId','claimId')};self.session_id=str(uuid4());self.interval=interval
         self.stop=threading.Event();self.lock=threading.Lock();self.pending=None;self.handled=None;self.error=None;self.registered=False;self.thread=None;self.page=None;self.context=None
     def attach(self,context,page):
@@ -23,6 +25,7 @@ class BrowserWindow:
             self.stop.wait(self.interval)
     def check(self):
         # Called only by the Playwright owner thread, including during manual handoffs.
+        self.connection_pause.check()
         with self.lock:requested=self.pending;handled=self.handled
         if not requested or requested==handled or not self.page or self.page.is_closed():return
         error=None

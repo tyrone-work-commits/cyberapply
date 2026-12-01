@@ -1,5 +1,5 @@
 import {recoveryCommands,recoveryReportArrived} from './preparation-recovery';
-import {renewAgentConnection} from './agent-connection-renewal';
+import {beginConnectionRenewal,renewalView,renewalActive} from './agent-connection-renewal';
 import {assertPrivateVideoAvailable,privateVideoContext,privateVideoWorkerItem,rememberPrivateVideoTitle} from './private-videos';
 import {resilientDatabase} from './storage-reads';
 import {SAVED_RECORDINGS_ENABLED,RECORDINGS_DISABLED_MESSAGE,discardRecordingBody} from './recording-policy';
@@ -38,7 +38,10 @@ async function json(request:Request){
 function sameOrigin(request:Request){const origin=request.headers.get('origin');if(origin&&origin!==new URL(request.url).origin)throw new DomainError('Cross-origin writes are not allowed.',403);}
 function presenceDb(){if(!env.DB)throw new DomainError('Background status storage is unavailable.',503);return resilientDatabase(env.DB);}
 export async function applicationWorker(request:Request){return worker(request);}
-async function worker(request:Request){
+// Expired credentials may use only the pause/renewal metadata endpoint, whose
+// handler checks the enabled current hash and exact original capable claim.
+export async function applicationRenewalWorker(request:Request){return worker(request,true);}
+async function worker(request:Request,renewalMetadata=false){
   const token=request.headers.get('authorization')?.replace(/^Bearer /,'')||'';
   const match=/^ca2\.([A-Za-z0-9_-]+)\.([a-f0-9]{64})$/.exec(token);
   if(!match)throw new DomainError('A new application-agent token is required.',401);
@@ -48,7 +51,7 @@ async function worker(request:Request){
   const row=await presenceDb().prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=?').bind(owner).first<{payload:string}>();
   if(!row)throw new DomainError('Agent connection not found.',401);
   const config=JSON.parse(row.payload).newApplicationAgent;
-  if(!config?.enabled||Date.parse(config.expiresAt)<=Date.now()||config.tokenHash!==await hash(token))throw new DomainError('Agent connection expired or was revoked.',401);
+  if(!config?.enabled||!Number.isFinite(Date.parse(config.expiresAt))||(!renewalMetadata&&Date.parse(config.expiresAt)<=Date.now())||config.tokenHash!==await hash(token))throw new DomainError('Agent connection expired or was revoked.',401);
   return {userId:owner,email:'',displayName:'Application agent',agentHash:await hash(token)};
 }
 function stillConnected(state:State,user:Identity&{agentHash:string}){
@@ -277,7 +280,7 @@ export async function verificationWorker(request:Request){try{
 
 export async function pair(request:Request){try{
   const user=await identity(request),current=await load(user),config=current.state.newApplicationAgent;
-  if(request.method==='GET'){const presence=config?.enabled?await presenceDb().prepare('SELECT token_hash,state,seen_at FROM cyber_agent_presence WHERE owner_id=?').bind(user.userId).first<PresenceRow>():null;return response({revision:current.revision,connected:!!config?.enabled&&Date.parse(config.expiresAt)>Date.now(),enabled:config?.enabled||false,expiresAt:config?.expiresAt,lastSeenAt:config?.lastSeenAt,...runnerPresence(config,presence)});}
+  if(request.method==='GET'){const presence=config?.enabled?await presenceDb().prepare('SELECT token_hash,state,seen_at FROM cyber_agent_presence WHERE owner_id=?').bind(user.userId).first<PresenceRow>():null;return response({revision:current.revision,connected:!!config?.enabled&&Date.parse(config.expiresAt)>Date.now(),enabled:config?.enabled||false,expiresAt:config?.expiresAt,lastSeenAt:config?.lastSeenAt,renewal:renewalView(config?.renewal),...runnerPresence(config,presence)});}
   sameOrigin(request);
   if(request.method==='DELETE'){
     delete current.state.newApplicationAgent;
@@ -285,12 +288,12 @@ export async function pair(request:Request){try{
     record(current.state,'disconnect_application_agent','Disconnected the CV application agent.','interface');
     await save(user,current.revision,current.state,'disconnect_application_agent');return response({connected:false,enabled:false});
   }
-  const body=z.object({revision:z.number().int().optional(),enabled:z.literal(true),confirmation:z.literal('AUTHORIZE_CV_APPLICATIONS'),renewExisting:z.literal(true).optional()}).strict().parse(await json(request));
+  const body=z.object({revision:z.number().int().optional(),enabled:z.literal(true),confirmation:z.literal('AUTHORIZE_CV_APPLICATIONS'),renewExisting:z.literal(true).optional(),operationId:z.string().uuid().optional()}).strict().parse(await json(request));
   if(body.revision!==undefined&&body.revision!==current.revision)throw new DomainError('Reload Settings before reconnecting.',409);
   if(body.renewExisting){
-    const before=config?.expiresAt,renewed=renewAgentConnection(current.state);
-    if(renewed.expiresAt!==before){record(current.state,'renew_application_agent','Renewed the existing agent connection; original application browsers and claims were retained.','interface');await save(user,current.revision,current.state,'renew_application_agent');}
-    return response({renewed:true,expiresAt:renewed.expiresAt,connected:true,enabled:true});
+    const before=JSON.stringify(config),renewal=beginConnectionRenewal(current.state,body.operationId||crypto.randomUUID());
+    if(JSON.stringify(config)!==before){record(current.state,'renew_application_agent','Requested pause–renew–resume with existing application browsers and claims retained.','interface');await save(user,current.revision,current.state,'renew_application_agent');}
+    return response({renewed:!!renewal.renewedAt,renewal:renewalView(renewal),expiresAt:config!.expiresAt,connected:Date.parse(config!.expiresAt)>Date.now(),enabled:true});
   }
   if(current.state.applications?.some(item=>item.agentVersion===2&&item.status==='processing'))throw new DomainError('An application is in progress. Use Renew existing connection to retain its browser and token; do not disconnect it just to reconnect.',409);
   const owner=btoa(String.fromCharCode(...new TextEncoder().encode(user.userId))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -318,7 +321,7 @@ export async function restartRecovery(request:Request){try{
 export async function claim(request:Request){try{
   const user=await worker(request);const capability=await json(request);if(capability?.profileAnswersVersion!==5||capability?.manualSubmitVersion!==4||capability?.verificationHandoffVersion!==2)throw new DomainError('Update the browser runner: the filled browser must stay hidden until your explicit Open request. Install the current runner.',409);
   for(let attempt=0;attempt<3;attempt++){
-    const current=await load(user);stillConnected(current.state,user);if(current.state.applications?.some(a=>locationCapture(a.report)?.state==='reading'&&Date.parse(locationCapture(a.report)!.expiresAt)>Date.now()))return response({task:null});const before=JSON.stringify(current.state),item=claimApplication(current.state,undefined,capability?.parallelApplicationsVersion===1);
+    const current=await load(user);stillConnected(current.state,user);if(renewalActive(current.state.newApplicationAgent?.renewal)||current.state.applications?.some(a=>locationCapture(a.report)?.state==='reading'&&Date.parse(locationCapture(a.report)!.expiresAt)>Date.now()))return response({task:null});const before=JSON.stringify(current.state),item=claimApplication(current.state,undefined,capability?.parallelApplicationsVersion===1);
     if(!item&&JSON.stringify(current.state)===before)return response({task:null});
     current.state.newApplicationAgent!.lastSeenAt=new Date().toISOString();
     let task:unknown=null;
@@ -329,7 +332,8 @@ export async function claim(request:Request){try{
         const bytes=new Uint8Array(await object.arrayBuffer()),extracted=await extractResume(bytes,file.name);
         if(item.coverLetter&&capability?.coverLetterVersion!==1)throw new Error('cover_letter_runner_update');
         item.cvSha256=await digest(bytes);
-        task={requestId:item.id,claimId:item.claim!.id,...(item.preparationRecovery?.manualSubmitOnly?{manualFinalSubmitOnly:true}:{}),resultDeliveryVersion:1,claimHeartbeatVersion:1,profileAnswersVersion:5,manualSubmitVersion:4,applicantProfile:item.applicantProfile,job:{id:job.id,title:job.title,company:job.company,description:job.description,url:job.url,applyUrl:job.applyUrl,location:job.location,source:job.source},cv:{id:file.id,name:file.name,type:file.type,sha256:item.cvSha256,text:extracted.text},confirmedAnswers:item.confirmedAnswers||[],...(item.coverLetter?{coverLetter:{text:item.coverLetter.text,name:item.coverLetter.name,type:item.coverLetter.type,sha256:item.coverLetter.sha256,version:item.coverLetter.version}}:{}),expiresAt:item.claim!.expiresAt};
+        if(capability?.renewalPauseVersion===1)item.claim!.renewalPauseVersion=1;
+        task={requestId:item.id,claimId:item.claim!.id,...(item.preparationRecovery?.manualSubmitOnly?{manualFinalSubmitOnly:true}:{}),resultDeliveryVersion:1,claimHeartbeatVersion:1,...(item.claim!.renewalPauseVersion===1?{renewalPauseVersion:1}:{}),profileAnswersVersion:5,manualSubmitVersion:4,applicantProfile:item.applicantProfile,job:{id:job.id,title:job.title,company:job.company,description:job.description,url:job.url,applyUrl:job.applyUrl,location:job.location,source:job.source},cv:{id:file.id,name:file.name,type:file.type,sha256:item.cvSha256,text:extracted.text},confirmedAnswers:item.confirmedAnswers||[],...(item.coverLetter?{coverLetter:{text:item.coverLetter.text,name:item.coverLetter.name,type:item.coverLetter.type,sha256:item.coverLetter.sha256,version:item.coverLetter.version}}:{}),expiresAt:item.claim!.expiresAt};
       }catch(error){item.status='needs_attention';item.result={at:new Date().toISOString(),message:error instanceof Error&&error.message==='cover_letter_runner_update'?'Update your browser runner to use the reviewed cover-letter attachment. No employer submission was started.':'The chosen CV or reviewed cover letter could not be read. Check the saved materials before continuing.'};}
     }
     try{await save(user,current.revision,current.state,'application_agent_claim');return response({task});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}

@@ -1,19 +1,22 @@
 "use client";
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
+import type {ConnectionRenewal} from '@/lib/agent-connection-renewal';
 import {applicationAgentIndicator} from '@/lib/application-agent-status';
 import { Bot, Check, Copy, LoaderCircle, Power, ExternalLink, CircleCheck, CircleAlert } from 'lucide-react';
 
-type AgentStatus={connected:boolean;enabled:boolean;expiresAt?:string;lastSeenAt?:string;runnerState?:string;runnerLastSeenAt?:string};
+type AgentStatus={connected:boolean;enabled:boolean;expiresAt?:string;lastSeenAt?:string;runnerState?:string;runnerLastSeenAt?:string;renewal?:(ConnectionRenewal&{paused:number;resumed:number;total:number})|null};
 const site='https://cyberapply-internal.covenda-1182.chatgpt.site';
 
 export function ApplicationAgentPanel(){
  const [status,setStatus]=useState<AgentStatus|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[token,setToken]=useState(''),[authorized,setAuthorized]=useState(false),[copied,setCopied]=useState(false),[launchHint,setLaunchHint]=useState(''),[renewalHint,setRenewalHint]=useState('');
+ const renewalId=useRef<string|null>(null),renewalLock=useRef(false);
+ const renewing=['pausing','resuming'].includes(status?.renewal?.state||'');
  async function readStatus(){
   const response=await fetch('/api/application-agent/pair',{cache:'no-store'}),data=await response.json() as AgentStatus&{error?:string};
   if(!response.ok)throw new Error(data.error||'Application agent status could not be loaded.');
   setStatus(data);setError('');
  }
- useEffect(()=>{let active=true;const refresh=()=>{if(active&&!document.hidden)void readStatus().catch(failure=>{if(active){setStatus(null);setError((failure as Error).message);}});};refresh();const timer=setInterval(refresh,10000);document.addEventListener('visibilitychange',refresh);return()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};},[]);
+ useEffect(()=>{let active=true;const refresh=()=>{if(active&&!document.hidden)void readStatus().catch(failure=>{if(active){setStatus(null);setError((failure as Error).message);}});};refresh();const timer=setInterval(refresh,renewing?2000:10000);document.addEventListener('visibilitychange',refresh);return()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};},[renewing]);
  async function connect(){
   if(busy||!authorized)return;
   setBusy(true);setError('');setCopied(false);setToken('');
@@ -32,12 +35,12 @@ export function ApplicationAgentPanel(){
   }catch(failure){setError((failure as Error).message);}finally{setBusy(false);}
  }
  async function renew(){
-  if(busy||!authorized)return;setBusy(true);setError('');setRenewalHint('');
+  if(busy||!authorized||renewing||renewalLock.current)return;renewalLock.current=true;setBusy(true);setError('');setRenewalHint('');
   try{
-   const response=await fetch('/api/application-agent/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:true,confirmation:'AUTHORIZE_CV_APPLICATIONS',renewExisting:true}),signal:AbortSignal.timeout(15000)}),data=await response.json() as {renewed?:boolean;error?:string};
-   if(!response.ok||!data.renewed)throw new Error(data.error||'The connection could not be renewed.');
-   setRenewalHint('Existing connection renewed. No replacement token or setup paste is needed. Keep your existing application browser open and wait for a fresh agent check-in.');await readStatus();
-  }catch(failure){setError((failure as Error).message);}finally{setBusy(false);}
+   const response=await fetch('/api/application-agent/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:true,confirmation:'AUTHORIZE_CV_APPLICATIONS',renewExisting:true,operationId:renewalId.current||=crypto.randomUUID()}),signal:AbortSignal.timeout(15000)}),data=await response.json() as {renewal?:ConnectionRenewal;error?:string};
+   if(!response.ok||!data.renewal)throw new Error(data.error||'The renewal request could not be confirmed.');
+   renewalId.current=null;await readStatus();
+  }catch(failure){setError((failure as Error).message);}finally{renewalLock.current=false;setBusy(false);}
  }
  const indicator=applicationAgentIndicator(status,'',Date.now()),live=['online','working'].includes(indicator.tone);
  return <section className="panel account-section" aria-labelledby="application-agent-heading">
@@ -52,10 +55,11 @@ export function ApplicationAgentPanel(){
    <p className="subtle">Connection status updates automatically every 10 seconds. Temporary connection failures retry in the background; no refresh button is needed. On a phone you can check status, but open setup from the Windows computer with CyberApply’s desktop agent installed.</p>
    {launchHint&&<p className="subtle" role="status">{launchHint}</p>}
   </div>
-  <p className="subtle">If your installed agent’s connection expired, authorize it below and choose <strong>Renew existing connection</strong>. This extends the same connection for 30 days while keeping its token, claims and existing browser sessions. It does not restart or submit any application. Disconnected connections cannot be renewed. Use setup and a new token only for a new connection or a missing local installation.</p>
+  <p className="subtle">Choose <strong>Renew existing connection</strong> to pause running agents between form actions, renew the same token for 30 days, then resume their existing forms. Keep the computer online and browsers open. No application is restarted or submitted by renewal. The agent must confirm its pause; an offline or older runner cannot be reported as paused. If pausing times out, the token stays unchanged. Disconnected connections cannot be renewed.</p>
   <ol className="agent-reconnect-steps"><li>For a new installation, open agent setup on your Windows computer.</li><li>Authorize applications below and create the connection token.</li><li>Copy the token, paste it privately into the setup window, then enable background applications.</li><li>Wait for “Agent online” here. A token alone does not confirm a running agent.</li></ol>
   <label className="check-label"><input type="checkbox" checked={authorized} disabled={busy} onChange={event=>setAuthorized(event.target.checked)}/><span>When I swipe Apply or queue a request, I authorize this agent to use that request’s chosen CV, saved Edit Profile contact and salary details, and supported generated answers to submit to that employer. A connected runner must be running with submission enabled.</span></label>
-  <div className="account-actions">{status?.enabled&&<button className="button" type="button" disabled={busy||!authorized} onClick={()=>void renew()}>{busy?<LoaderCircle size={16} className="spin"/>:<Bot size={16}/>}Renew existing connection</button>}<button className={status?.enabled?'button quiet':'button'} type="button" disabled={busy||!authorized} onClick={()=>void connect()}>{busy?<LoaderCircle size={16} className="spin"/>:<Bot size={16}/>} {status?.enabled?'Replace connection token':'Enable and create connection token'}</button>{status?.connected&&<button type="button" className="button quiet" disabled={busy} onClick={()=>void disconnect()}><Power size={16}/>Disconnect agent</button>}</div>
+  <div className="account-actions">{status?.enabled&&<button className="button" type="button" disabled={busy||!authorized||renewing} onClick={()=>void renew()}>{busy||renewing?<LoaderCircle size={16} className="spin"/>:<Bot size={16}/>}Renew existing connection</button>}<button className={status?.enabled?'button quiet':'button'} type="button" disabled={busy||!authorized||renewing} onClick={()=>void connect()}>{busy?<LoaderCircle size={16} className="spin"/>:<Bot size={16}/>} {status?.enabled?'Replace connection token':'Enable and create connection token'}</button>{status?.connected&&<button type="button" className="button quiet" disabled={busy||renewing} onClick={()=>void disconnect()}><Power size={16}/>Disconnect agent</button>}</div>
+  {status?.renewal&&<div className="info-strip" role="status" aria-live="polite"><strong>{status.renewal.state==='pausing'?'Pausing applications':status.renewal.state==='resuming'?'Resuming existing forms':status.renewal.state==='complete'?'Renewal complete':'Renewal needs attention'}</strong><p>{status.renewal.message}</p><p>{status.renewal.paused} of {status.renewal.total} agents paused · {status.renewal.resumed} of {status.renewal.total} released to resume. Human verification and final Submit remain manual.</p></div>}
   {renewalHint&&<p className="info-strip" role="status">{renewalHint}</p>}
   {token&&<div className="info-strip" style={{display:'block'}}><label htmlFor="application-agent-token">Private connection token<input id="application-agent-token" type="password" readOnly value={token} autoComplete="off" spellCheck={false}/></label><button type="button" className="button quiet" onClick={()=>void navigator.clipboard.writeText(token).then(()=>setCopied(true)).catch(()=>setError('Copy was unavailable. Select and copy the token from the field.'))}>{copied?<Check size={16}/>:<Copy size={16}/>} {copied?'Copied':'Copy token'}</button><p className="subtle">This token appears only now. Enter it privately at the runner’s prompt. Replacing it disconnects any runner using the old token.</p></div>}
   <details><summary>Run the agent on your computer</summary><p className="subtle">From your CyberApply project folder, install the browser runner once:</p><pre className="snapshot-text">python -m pip install -r application_agent/requirements.txt{'\n'}python -m playwright install chromium</pre><p className="subtle">Then start it and enter your private connection token when prompted:</p><pre className="snapshot-text">python -m application_agent.runner --site {site} --browser-channel chromium --submit</pre><p className="subtle">Keep this process open while applying from your phone or browser. To inspect and fill without submitting, omit <code>--submit</code>. You can stop the runner or disconnect it here.</p></details>

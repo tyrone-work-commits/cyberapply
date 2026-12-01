@@ -185,7 +185,8 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
     report = {"answers": [], "unresolved": [], "research": {}, "experience": {}, "cover_letter": ""}
     submitted = False
     form_interaction = False
-    journey = Journey(report, time.monotonic)
+    pause_control=getattr(browser_window,'connection_pause',None)
+    journey = Journey(report, lambda:time.monotonic()-(pause_control.paused_seconds if pause_control else 0))
     browser = None
     visibility = None
     context = None
@@ -435,7 +436,9 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                     page.wait_for_timeout(700)
             if browser_window:
                 browser_window.attach(context,page)
-                if verification_handler:verification_handler.window_control=browser_window
+                if verification_handler:
+                    verification_handler.window_control=browser_window
+                    if pause_control:verification_handler.clock=lambda:time.monotonic()-pause_control.paused_seconds
                 if manual_submit_handler:manual_submit_handler.window_control=browser_window
             seen_steps = set()
             visited_links = set()

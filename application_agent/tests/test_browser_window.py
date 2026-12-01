@@ -21,6 +21,41 @@ class Context:
             def detach(self):pass
         return Session()
 
+
+def test_connection_renewal_pauses_between_fields_and_keeps_same_page_email_cv_and_manual_submit_boundary():
+    posts=[];events=[];pages=[]
+    task={**PAYLOAD,'claimId':'same-claim','renewalPauseVersion':1,'manualFinalSubmitOnly':True}
+    class Pausing(BrowserWindow):
+        def __init__(self):
+            self.did_pause=False
+            super().__init__(self.api,task)
+            self.connection_pause.interval=0
+        def attach(self,context,page):
+            self.context,self.page=context,page;pages.append(page)
+        def api(self,path,body):
+            assert path=='/api/application-agent/renewal'
+            events.append(body['event'])
+            if body['event']=='paused':
+                assert self.page is pages[0]
+                assert self.page.locator('input[type=email]').input_value()=='alex@example.com'
+                self.did_pause=True
+                return {'command':'resume','operationId':'same-operation'}
+            if body['event']=='poll' and not self.did_pause and self.page.locator('input[type=email]').input_value():
+                return {'command':'pause','operationId':'same-operation'}
+            return {'command':'resume'}
+    class Manual:
+        delivery=False
+        def wait(self,context,page,*_):
+            assert page is pages[0] and context is control.context
+            assert page.locator('input[type=email]').input_value()=='alex@example.com'
+            assert page.locator('input[type=file]').evaluate('(n)=>n.files[0].name')=='chosen.pdf'
+            return {'status':'needs_attention','message':'Ready fixture; final Submit is manual.'}
+    control=Pausing()
+    result=execute_application(task,CV,submit=True,playwright_factory=lambda:browser_factory(FORM.replace('{extra}',''),posts),resolver=dns,research_fn=lambda *_:{},planner=plan,browser_window=control,manual_submit_handler=Manual())
+    assert control.did_pause and events.index('paused')<events.index('resumed')
+    assert len(pages)==1 and not posts and result['status']=='needs_attention'
+    assert result['report']['journey']['submit_click_attempts']==0
+
 def test_focus_is_main_thread_exact_page_and_idempotent_even_when_acknowledgement_is_lost():
     page=Page();context=Context(page);calls=[]
     control=BrowserWindow(lambda path,body:calls.append((path,body)) or {},{'requestId':'request','claimId':'claim'})
