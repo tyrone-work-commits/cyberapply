@@ -1,4 +1,5 @@
 import {assertPrivateVideoAvailable,privateVideoContext,privateVideoWorkerItem,rememberPrivateVideoTitle} from './private-videos';
+import {resilientDatabase} from './storage-reads';
 import {SAVED_RECORDINGS_ENABLED,RECORDINGS_DISABLED_MESSAGE,discardRecordingBody} from './recording-policy';
 import {applicationSyncInfo,synchronizeApplicationProfile,acknowledgeApplicationSync,applicationSyncAllowed} from './application-profile-sync';
 import {recoverExpiredBrowserSessions} from './application-browser-recovery-server';
@@ -33,7 +34,7 @@ async function json(request:Request){
   try{return JSON.parse(raw);}catch{throw new DomainError('Invalid JSON.');}
 }
 function sameOrigin(request:Request){const origin=request.headers.get('origin');if(origin&&origin!==new URL(request.url).origin)throw new DomainError('Cross-origin writes are not allowed.',403);}
-function presenceDb(){if(!env.DB)throw new DomainError('Background status storage is unavailable.',503);return env.DB;}
+function presenceDb(){if(!env.DB)throw new DomainError('Background status storage is unavailable.',503);return resilientDatabase(env.DB);}
 async function worker(request:Request){
   const token=request.headers.get('authorization')?.replace(/^Bearer /,'')||'';
   const match=/^ca2\.([A-Za-z0-9_-]+)\.([a-f0-9]{64})$/.exec(token);
@@ -41,7 +42,7 @@ async function worker(request:Request){
   let owner:string;try{owner=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(match[1].replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0)));}catch{throw new DomainError('Invalid agent token.',401);}
   if(owner.length>300)throw new DomainError('Invalid agent token.',401);
   // Do not create a workspace from an untrusted token.
-  const row=await env.DB?.prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=?').bind(owner).first<{payload:string}>();
+  const row=await presenceDb().prepare('SELECT payload FROM cyber_workspaces WHERE owner_id=?').bind(owner).first<{payload:string}>();
   if(!row)throw new DomainError('Agent connection not found.',401);
   const config=JSON.parse(row.payload).newApplicationAgent;
   if(!config?.enabled||Date.parse(config.expiresAt)<=Date.now()||config.tokenHash!==await hash(token))throw new DomainError('Agent connection expired or was revoked.',401);

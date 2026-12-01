@@ -1,5 +1,6 @@
 import {cleanApplicationMedia,type ApplicationCleanupRow} from './application-media-cleanup';
-import {storageFailureCode,storageFailureTags} from './storage-failure';
+import {storageFailureCode,storageFailureTags,storageReadRetryable} from './storage-failure';
+import {resilientDatabase} from './storage-reads';
 import {automaticallySynchronizeApplications} from './application-profile-sync';
 import {queueLocationCapture,queueMissingLocationChoices} from './application-choice-capture';
 import {enrichJob} from './job-extraction';
@@ -21,7 +22,7 @@ export type Snapshot = { revision: number; updatedAt: string; state: State; sear
 class SearchCooldownError extends DomainError {
   constructor(public cooldown:SearchCooldown){super('Live search is temporarily paused. Your last results are saved.',429);}
 }
-function db() { if (!env.DB) throw new DomainError('Workspace storage is unavailable.', 503); return env.DB; }
+function db() { if (!env.DB) throw new DomainError('Workspace storage is unavailable.', 503); return resilientDatabase(env.DB); }
 export function workspaceIdentity(user: Identity, mode: unknown): Identity {
   if (mode === 'demo') throw new DomainError('This workspace is no longer available. Open your own workspace.', 410);
   if (mode !== undefined && mode !== null && mode !== 'personal') throw new DomainError('Unknown workspace.');
@@ -235,7 +236,7 @@ export async function deleteAccount(user:Identity,expected:number){
 }
 export function ownedFile(state: State, id: string): Attachment { const file = state.attachments.find(item=>item.id===id); if(!file) throw new DomainError('File not found in your workspace.',404); return file; }
 export function response(value: unknown, status = 200) { return Response.json(value,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}); }
-export function failure(error: unknown) { if(error instanceof SearchCooldownError){const result=response({error:error.message,searchCooldown:error.cooldown},429);result.headers.set('Retry-After',String(Math.ceil(error.cooldown.remainingMs/1000)));return result;} if(error instanceof DomainError) return response({error:error.message},error.status);const code=storageFailureCode(error);console.error('CyberApply request failed',error instanceof Error?error.name:'unknown',code,storageFailureTags(error));return response({error:code==='storage_busy'?'Storage is busy. Your saved work is unchanged; let the connection settle, then check the application list before retrying deletion.':code==='storage_limit'?'The storage service reached a limit. Your saved work is retained.':code==='storage_unavailable'?'Storage is temporarily unavailable. Your saved work is retained; check the application list before retrying deletion.':'The operation could not be completed. Your saved work has been retained.',code},code==='unexpected_error'||code==='storage_row_limit'?500:503); }
+export function failure(error: unknown) { if(error instanceof SearchCooldownError){const result=response({error:error.message,searchCooldown:error.cooldown},429);result.headers.set('Retry-After',String(Math.ceil(error.cooldown.remainingMs/1000)));return result;} if(error instanceof DomainError) return response({error:error.message},error.status);const code=storageFailureCode(error);console.error('CyberApply request failed',error instanceof Error?error.name:'unknown',code,storageFailureTags(error));return response({error:code==='storage_busy'?'Storage is busy. Your saved work is unchanged; let the connection settle, then check the application list before retrying deletion.':code==='storage_limit'?'The storage service reached a limit. Your saved work is retained.':code==='storage_unavailable'?'Storage is temporarily unavailable. Your saved work is retained; check the application list before retrying deletion.':'The operation could not be completed. Your saved work has been retained.',code,retryable:storageReadRetryable(error)},code==='unexpected_error'||code==='storage_row_limit'?500:503); }
 
 export async function requestLocationChoiceCapture(user:Identity,expected:number,applicationId:string,cityQuery:string){
  const current=await load(user);if(current.revision!==expected)throw new DomainError('Your workspace changed. Reload before reading menus.',409);

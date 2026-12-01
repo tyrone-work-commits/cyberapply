@@ -1,5 +1,6 @@
 "use client";
 import {deleteConfirmedApplications} from '@/lib/application-deletion-client';
+import {fetchWithStorageRecovery} from '@/lib/storage-read-client';
 import {IconTip} from "./icon-tip";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ShieldCheck, Compass, Bookmark, FileText, Mail, UserRound, History, Plus, ArrowLeft, ArrowRight, Check, X, ExternalLink, Sparkles, Search, BookOpen, RefreshCw, Upload, Download, Bot, Eye, MapPin, Building2, CheckCircle2, LoaderCircle, Undo2, LockKeyhole, Settings, SlidersHorizontal, LayoutGrid, RectangleVertical } from 'lucide-react';
@@ -68,7 +69,7 @@ export default function Workspace({viewer,replayTour=false}:{viewer:{displayName
  const approvalRequests=state?.applications?.filter(item=>item.status==='needs_attention'&&Array.isArray(item.report?.unresolved)&&item.report.unresolved.some(question=>question&&typeof question==='object'&&(question as Record<string,unknown>).source==='generated'))||[];
  const agentEnabled=!!state?.newApplicationAgent?.enabled&&Date.parse(state.newApplicationAgent.expiresAt)>Date.now();
  function scoped(url:string){return url;}
- async function read<T=Packet>(url:string,options?:RequestInit){const response=await fetch(scoped(url),{cache:'no-store',...options});const body=await response.json() as {error?:string;searchCooldown?:SearchCooldown};if(body.searchCooldown)setSearchReadyAt(Date.now()+Math.max(0,body.searchCooldown.remainingMs));if(!response.ok){if(response.status===429&&body.searchCooldown)throw new SearchCooldownNotice(body.error);throw new Error(body.error||'The workspace could not be loaded.');}return body as T;}
+ async function read<T=Packet>(url:string,options?:RequestInit){const response=await fetchWithStorageRecovery(scoped(url),{cache:'no-store',...options});const body=await response.json() as {error?:string;searchCooldown?:SearchCooldown};if(body.searchCooldown)setSearchReadyAt(Date.now()+Math.max(0,body.searchCooldown.remainingMs));if(!response.ok){if(response.status===429&&body.searchCooldown)throw new SearchCooldownNotice(body.error);throw new Error(body.error||'The workspace could not be loaded.');}return body as T;}
  async function reload(){if(lock.current||queue.current!.status.pending)return;setError('');try{const next=await read('/api/workspace') as Packet;setPacket(next);setProfileForm(structuredClone(next.state.profile));setProfileDirty(false);setSkillText(next.state.profile.skills.join(', '));setRoleText(next.state.profile.preferredRoles.join(', '));if(tab==='activity')await loadHistory();}catch(failure){setError((failure as Error).message);}}
  async function loadHistory(){try{const data=await read<{items:HistoryItem[]}>('/api/history');setHistory(data.items);}catch(failure){setError((failure as Error).message);}}
  useEffect(()=>{void reload();},[]);

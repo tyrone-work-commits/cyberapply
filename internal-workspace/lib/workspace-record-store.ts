@@ -15,7 +15,9 @@ function refs(root:Root):Ref[]{
 }
 async function rows(db:D1Database,owner:string,references:Ref[]){
  if(!references.length)return new Map<string,Row>();
- const result=await db.prepare("SELECT r.kind,r.id,r.version,r.payload FROM cyber_workspace_records r JOIN json_each(?) j ON r.kind=json_extract(j.value,'$.kind') AND r.id=json_extract(j.value,'$.id') AND r.version=json_extract(j.value,'$.version') WHERE r.owner_id=?").bind(JSON.stringify(references),owner).all<Row>();
+ // CROSS JOIN fixes the outer loop to the requested references. Otherwise
+ // SQLite scans every historical version for the owner for every hot read.
+ const result=await db.prepare("SELECT r.kind,r.id,r.version,r.payload FROM json_each(?) j CROSS JOIN cyber_workspace_records r WHERE r.owner_id=? AND r.kind=json_extract(j.value,'$.kind') AND r.id=json_extract(j.value,'$.id') AND r.version=json_extract(j.value,'$.version')").bind(JSON.stringify(references),owner).all<Row>();
  const found=new Map(result.results.map(row=>[key(row),row]));
  if(references.some(r=>!found.has(key(r))))throw new DomainError('A saved workspace record is unavailable. Reload; no application was restarted or changed.',503);
  return found;
