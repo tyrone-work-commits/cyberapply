@@ -88,7 +88,7 @@ export async function manualSubmitOwner(request:Request){try{
    const file=current.state.attachments.find(f=>f.id===item.cv?.fileId),job=current.state.jobs.find(j=>j.id===item.jobId);
    if(!file||!item.cvSha256||!job||job.source?.availability==='closed')throw new DomainError('The original CV or vacancy is unavailable.',409);
    const object=await files().get(file.key);if(!object||await digest(await object.arrayBuffer())!==item.cvSha256)throw new DomainError('The original CV changed or is unavailable. No new attempt was prepared.',409);
-   session=retryClosedSubmissionError(item,body.id,body.retryAfterErrorConfirmed===true);
+   session=retryClosedSubmissionError(item,body.id,body.retryAfterErrorConfirmed===true,body.neverSubmittedConfirmed===true);
   }else if(body.command==='report_processing_error'){
    if(health.state!=='connected')throw new DomainError('The exact employer browser must be connected to report this error.',409);
    session=recordManualProcessingError(item,body.id,'owner');
@@ -400,7 +400,10 @@ export async function result(request:Request){try{
   }
   if(existing?.claim?.id===body.claimId&&existing.manualSubmission?.state==='closed_before_submit'&&closedBeforeSubmit(existing))return response({recorded:true});
   if(existing?.claim?.id===body.claimId&&existing.status==='uncertain'&&existing.manualSubmission?.state==='cancelled')return response({recorded:true});
-  const completed=completeApplication(current.state,body);recoveryReportArrived(completed);
+  // A closing worker may hold a snapshot from before an owner-reported error.
+  // Preserve same-attempt delivery evidence just as manual browser polls do.
+  const completion=existing?.claim?.id===body.claimId&&existing.manualSubmission&&body.report?{...body,report:mergeManualReport(existing.report,body.report)}:body;
+  const completed=completeApplication(current.state,completion);recoveryReportArrived(completed);
   if(body.deliveryId)completed.claim!.resultDelivery={id:body.deliveryId,hash:deliveryHash!};
   queueMissingLocationChoices(current.state,body.requestId);
   try{await save(user,current.revision,current.state,'application_agent_result');return response({recorded:true});}catch(error){if(error instanceof DomainError&&error.status===409)continue;throw error;}

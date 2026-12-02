@@ -53,4 +53,19 @@ const fresh={requestId:next.requestId,claimId:next.claimId,id:randomUUID()};
 r=await call(workerPath,{method:'POST',headers:worker,body:{...fresh,event:'ready',browserHealthVersion:1,browserSessionId:randomUUID(),challengeHosts:['www.google.com'],report:{journey:{version:1,continue_click_attempts:0,submit_click_attempts:0,possible_delivery:false,manual_submit_observed:false,human_submit_observed:0},manual_submission:{policy:'user_final_submit',human_submit_observed:0,state:'ready'}}}});
 eq(r.status,200);eq(r.data.session.openRequested,false);eq(r.data.session.state,'ready');assert.ok(r.data.session.retryAfterErrorAt);checks++;
 current=(await call('/api/workspace')).data;a=current.state.applications[0];eq(a.manualRetryHistory[0].journey.possible_delivery,true);eq(a.report.journey.possible_delivery,false);eq(a.status,'processing');eq(a.manualRetryHistory.length,1);
+// Closed Open failures need both fresh owner declarations and retain delivery history.
+const freshCommand=(command,extra={})=>call(ownerPath,{method:'POST',body:{requestId:next.requestId,id:fresh.id,command,...extra}});
+eq((await freshCommand('open',{openConfirmed:true,approvedHosts:['www.google.com']})).status,200);
+const openNonce=(await call(ownerPath+query)).data.session.openCommandId;
+eq((await call(workerPath,{method:'POST',headers:worker,body:{...fresh,event:'poll',openedCommandId:openNonce,openError:'recaptcha_unavailable',openPreparation:{commandId:openNonce,state:'failed'}}})).status,200);
+eq((await freshCommand('report_processing_error')).status,200);
+eq((await freshCommand('cancel')).status,200);
+eq((await freshCommand('retry_after_error',{retryAfterErrorConfirmed:true,neverSubmittedConfirmed:true})).status,409);
+const unsentClosed={journey:{version:1,continue_click_attempts:0,submit_click_attempts:0,possible_delivery:false,manual_submit_observed:false,human_submit_observed:0},manual_submission:{policy:'user_final_submit',state:'cancelled',human_submit_observed:0}};
+eq((await call('/api/application-agent/result',{method:'POST',headers:worker,body:{requestId:next.requestId,claimId:next.claimId,status:'uncertain',message:'The old manual browser was cancelled.',report:unsentClosed}})).status,200);
+eq((await call(ownerPath+query)).data.session.openRepairEligible,true);
+eq((await freshCommand('retry_after_error',{retryAfterErrorConfirmed:true})).status,409);
+eq((await freshCommand('retry_after_error',{retryAfterErrorConfirmed:true,neverSubmittedConfirmed:true})).status,200);
+current=(await call('/api/workspace')).data;a=current.state.applications[0];eq(a.status,'queued');eq(a.manualRetryHistory.length,2);eq(a.manualRetryHistory[1].manualOpenRepair.neverPressedFinalSubmit,true);eq(a.manualRetryHistory[1].journey.possible_delivery,true);eq(a.cv,original.cv);eq(a.confirmedAnswers,original.confirmedAnswers);eq(a.manualSubmission.openRequested,false);eq(a.manualSubmission.approvedHosts,[]);
+
 console.log(`PASS ${checks} owner-confirmed retry HTTP checks: closed error only, original CV/answers, preserved uncertain history, owner isolation, no automatic Open/Submit and stale-claim rejection.`);
