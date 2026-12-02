@@ -43,12 +43,21 @@ export function restoreLostManualSubmission(item:ApplicationRequest,id:string,ho
  item.status='queued';item.agentAuthorizedAt=now;item.report={...item.report,manual_submission:{...mFrom(item),recovery_source:'user_confirmed_lost_hidden_session'}};item.result={at:now,message:'Rebuilding the unsent form after you confirmed the old session ended without Continue or Submit. The original CV and saved answers are retained. Submit remains manual.'};return item.manualSubmission;
 }
 function mFrom(item:ApplicationRequest){return item.report?.manual_submission&&typeof item.report.manual_submission==='object'?item.report.manual_submission as Record<string,unknown>:{};}
+/** An acknowledged cancellation with zero recorded submission actions is stopped
+ * preparation, not evidence that an employer receipt is on its way. Read-only. */
+export function stoppedManualPreparation(item:ApplicationRequest){
+ const h=item.manualSubmission,j=item.report?.journey as Record<string,unknown>|undefined,m=mFrom(item);
+ return item.status==='uncertain'&&!!h&&h.claimId===item.claim?.id&&['cancelled','cancel_requested'].includes(h.state)
+  &&m.policy==='user_final_submit'&&m.state==='cancelled'&&m.human_submit_observed===0&&j?.version===1
+  &&j.continue_click_attempts===0&&j.submit_click_attempts===0&&j.human_submit_observed===0&&j.manual_submit_observed===false
+  &&!item.result?.receipt&&!item.result?.evidence&&!h.receipt&&!item.receiptVerification;
+}
 /** A waiting browser is never reclaimed or automatically replayed, even offline. */
 export function manualSession(item:ApplicationRequest){const h=item.manualSubmission;return item.status==='processing'&&h&&h.claimId===item.claim?.id&&['ready','needs_submit','cancel_requested'].includes(h.state)?h:null;}
 /** Positive evidence only. Missing counters, prior Continue, or possible delivery forbid recovery. */
 export function closedBeforeSubmit(item:ApplicationRequest){
  const j=item.report?.journey as Record<string,unknown>|undefined,m=item.report?.manual_submission as Record<string,unknown>|undefined;
- return !!item.manualSubmission&&item.manualSubmission.claimId===item.claim?.id&&['closed_before_submit','cancelled'].includes(item.manualSubmission.state)&&['uncertain','needs_attention'].includes(item.status)&&!item.result?.receipt&&!item.result?.evidence&&!item.manualSubmission.receipt&&j?.version===1&&j.continue_click_attempts===0&&j.submit_click_attempts===0&&j.possible_delivery===false&&j.manual_submit_observed===false&&j.human_submit_observed===0&&m?.policy==='user_final_submit'&&m.human_submit_observed===0&&m.recovery_cancelled!==true;
+ return !!item.manualSubmission&&item.manualSubmission.claimId===item.claim?.id&&['closed_before_submit','cancelled'].includes(item.manualSubmission.state)&&['uncertain','needs_attention'].includes(item.status)&&!item.result?.receipt&&!item.result?.evidence&&!item.manualSubmission.receipt&&j?.version===1&&j.continue_click_attempts===0&&j.submit_click_attempts===0&&j.possible_delivery===false&&j.manual_submit_observed===false&&j.human_submit_observed===0&&m?.policy==='user_final_submit'&&m.human_submit_observed===0&&m.state!=='cancelled'&&m.recovery_cancelled!==true;
 }
 /** Display recovery without silently restarting an old or possibly delivered application. */
 export function manualDisplaySession(item:ApplicationRequest){

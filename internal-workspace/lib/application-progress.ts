@@ -1,6 +1,6 @@
 import {currentHandoff,persistentQuestionHandoff} from './verification-handoff';
 import type { ApplicationRequest } from './cyber-domain';
-import {manualDisplaySession,claimReportingInterrupted,hasSubmissionEvidence,type ManualBrowserHealth} from './manual-submission';
+import {manualDisplaySession,claimReportingInterrupted,hasSubmissionEvidence,stoppedManualPreparation,type ManualBrowserHealth} from './manual-submission';
 
 export type ProgressGroup = 'in_progress' | 'needs_you' | 'submit_yourself' | 'applied' | 'check_outcome';
 type Step = {label:string;state:'done'|'current'|'pending'};
@@ -32,8 +32,9 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
   const persistentVerification=!!persistentQuestionHandoff(application);
   const lostClaim=status==='processing'&&!manual&&!persistentVerification&&(!Number.isFinite(expiresAt)||expiresAt<=now);
   const possibleDelivery=!!application.report?.journey&&typeof application.report.journey==='object'&&(application.report.journey as Record<string,unknown>).possible_delivery===true;
+  const stopped=!manual&&stoppedManualPreparation(application);
   const interrupted=!manual&&!persistentVerification&&!hasSubmissionEvidence(application)&&(lostClaim||claimReportingInterrupted(application));
-  const checkOutcome=!manual&&!interrupted&&(possibleDelivery&&!confirmed&&!persistentVerification||status==='uncertain'||lostClaim||(status==='applied'&&!confirmed));
+  const checkOutcome=!manual&&!interrupted&&!stopped&&(possibleDelivery&&!confirmed&&!persistentVerification||status==='uncertain'||lostClaim||(status==='applied'&&!confirmed));
   const journey=application.report?.journey as Record<string,unknown>|undefined;
   const recordedJourney=journey&&journey.version===1;
   const count=(key:string)=>recordedJourney&&Number.isSafeInteger(journey[key])&&(journey[key] as number)>=0?journey[key] as number:null;
@@ -72,6 +73,10 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
       else if(browserHealth.open==='timed_out'){label='Waiting for browser confirmation';description='The Open acknowledgement is delayed. Chrome may already be open; this is not a confirmed failure. The app is still checking the same browser, without restarting the application.';}
       else if(browserHealth.open==='pending'){label='Opening browser';description='Your Open request was saved. Waiting for this exact browser to confirm it opened.';}
     }
+  }else if(stopped){
+    group='needs_you';label='Preparation stopped';tone='warning';
+    description='The manual browser was cancelled or closed. No final Submit or employer confirmation is recorded. This request is paused; it is not waiting for an application receipt and will not restart automatically.';
+    if(application.manualSubmission?.processingError||possibleDelivery)description+=' The earlier error or possible-delivery report remains in its history; zero recorded clicks do not prove that no data reached the employer.';
   }else if(interrupted){
     group='needs_you';label='Preparation interrupted';tone='warning';
     description='The runner stopped reporting before a completed preparation report was saved. No final Submit or employer confirmation was recorded. This does not prove the form was unsent. Keep this request paused while the original run is checked; do not start another application. A Ready – submit it yourself step has not been confirmed.';
@@ -111,7 +116,7 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
   const agentStarted=!!application.claim?.at;
   const steps:Step[]=[
     {label:'Requested',state:confirmed||checkOutcome||agentStarted?'done':'current'},
-    {label:'Agent working',state:confirmed?'done':checkOutcome||agentStarted?'current':'pending'},
+    {label:stopped?'Preparation stopped':'Agent working',state:confirmed?'done':stopped||checkOutcome||agentStarted?'current':'pending'},
     {label:'Employer confirmation',state:confirmed?'done':checkOutcome?'current':'pending'},
   ];
   // An unknown outcome is a confirmation check, not proof of completed agent work.
@@ -122,5 +127,5 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
   add('Agent started',application.claim?.at);
   if(application.result)add(confirmed?'Employer confirmation recorded':interrupted?'Preparation connection interrupted':checkOutcome?'Outcome needs checking':status==='needs_attention'?'Agent requested your input':'Agent update recorded',application.result.at);
   events.sort((first,second)=>Date.parse(first.at)-Date.parse(second.at));
-  return {group,label,description,tone,canQueue:!application.agentStop&&!manual&&!checkOutcome&&!interrupted&&canQueue,actionEvidence,steps,events};
+  return {group,label,description,tone,canQueue:!application.agentStop&&!manual&&!checkOutcome&&!interrupted&&!stopped&&canQueue,actionEvidence,steps,events};
 }

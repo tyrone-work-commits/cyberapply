@@ -108,3 +108,13 @@ test('Submit yourself groups only final manual submission, without altering reco
  for(const status of ['needs_attention','needs_action','failed'])assert.equal(applicationProgress(request({status}),now).group,'needs_you');
  assert.equal(applicationProgress(request({status:'uncertain'}),now).group,'check_outcome');
 });
+
+
+function cancelledPreparation(){return request({status:'uncertain',claim:{id:'claim',at,expiresAt:at},manualSubmission:{id:'manual',claimId:'claim',state:'cancel_requested',at,updatedAt:at,challengeHosts:[],approvedHosts:[],processingError:{source:'owner',at}},result:{at,message:'Manual submission was cancelled or the browser was closed.'},report:{journey:{version:1,continue_click_attempts:0,submit_click_attempts:0,possible_delivery:false,manual_submit_observed:false,human_submit_observed:0},manual_submission:{policy:'user_final_submit',state:'cancelled',human_submit_observed:0}}});}
+test('acknowledged cancelled zero-Submit preparation belongs to Needs you, never awaiting a receipt or automatic retry',()=>{
+ for(const state of ['cancel_requested','cancelled'])for(const possible of [false,true]){const a=cancelledPreparation();a.manualSubmission.state=state;a.report.journey.possible_delivery=possible;const before=structuredClone(a),p=applicationProgress(a,now);assert.equal(p.group,'needs_you');assert.equal(p.label,'Preparation stopped');assert.equal(p.canQueue,false);assert.equal(p.steps[1].label,'Preparation stopped');assert.equal(p.steps[2].state,'pending');assert.match(p.description,/No final Submit or employer confirmation is recorded/);assert.match(p.description,/earlier error or possible-delivery report remains/);assert.deepEqual(a,before);}
+});
+test('actual submission, receipt, live session or incomplete counters cannot be disguised as stopped preparation',()=>{
+ for(const change of [a=>a.report.journey.submit_click_attempts=1,a=>a.report.journey.continue_click_attempts=1,a=>a.report.journey.human_submit_observed=1,a=>a.report.manual_submission.human_submit_observed=1,a=>a.report.journey.manual_submit_observed=true,a=>delete a.report.journey.human_submit_observed,a=>delete a.report.manual_submission.human_submit_observed,a=>a.manualSubmission.claimId='other',a=>a.status='processing',a=>a.manualSubmission.receipt={text:'Received',url:'https://employer.example/confirmation'},a=>a.receiptVerification={state:'confirmed'}]){const a=cancelledPreparation();change(a);const before=structuredClone(a);assert.notEqual(applicationProgress(a,now).label,'Preparation stopped');assert.deepEqual(a,before);}
+ const applied=cancelledPreparation();applied.status='applied';applied.result={at,receipt:'Employer received application'};assert.equal(applicationProgress(applied,now).group,'applied');
+});
