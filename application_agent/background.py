@@ -19,6 +19,7 @@ from .secure_storage import protect
 
 SITE = 'https://cyberapply-internal.covenda-1182.chatgpt.site'
 TASK_NAME = 'CyberApply Application Agent'
+RECOVERY_TASK_NAME = 'CyberApply Agent Recovery'
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -72,11 +73,33 @@ def install_startup():
         raise RuntimeError('The Windows Python background executable is unavailable.')
     def quote(value):
         return "'" + str(value).replace("'", "''") + "'"
-    script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + quote(startup_link()) + ");$s.TargetPath=" + quote(pythonw) + ";$s.Arguments='-m application_agent.background run';$s.WorkingDirectory=" + quote(ROOT) + ";$s.WindowStyle=7;$s.Description='CyberApply authorized CV application browser runner';$s.Save()"
+    script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + quote(startup_link()) + ");$s.TargetPath=" + quote(pythonw) + ";$s.Arguments='-m application_agent.supervisor';$s.WorkingDirectory=" + quote(ROOT) + ";$s.WindowStyle=7;$s.Description='CyberApply authorized application agent recovery guard';$s.Save()"
     subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], check=True, creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     from .setup_launcher import register_setup_launcher
     register_setup_launcher()
     return pythonw
+
+
+def install_recovery_task():
+    """Recover the supervisor after exit, including while the app is closed.
+
+    Runs only in this signed-in user's interactive desktop, without passwords,
+    elevated privileges or wake-from-sleep. The supervisor mutex prevents copies.
+    """
+    from xml.sax.saxutils import escape
+    pythonw = Path(sys.executable).with_name('pythonw.exe')
+    if not pythonw.is_file():raise RuntimeError('The Windows Python background executable is unavailable.')
+    user = subprocess.run(['whoami'], capture_output=True, text=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+    if not user:raise RuntimeError('The signed-in Windows user is unavailable.')
+    xml = f'''<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{escape(user)}</UserId></LogonTrigger><TimeTrigger><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>{datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>
+<Principals><Principal id="Owner"><UserId>{escape(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
+<Actions Context="Owner"><Exec><Command>{escape(str(pythonw))}</Command><Arguments>-m application_agent.supervisor</Arguments><WorkingDirectory>{escape(str(ROOT))}</WorkingDirectory></Exec></Actions></Task>'''
+    # No secrets in XML. Pass it through stdin to avoid quoting/path expansion.
+    script = "$xml=[Console]::In.ReadToEnd(); Register-ScheduledTask -TaskName 'CyberApply Agent Recovery' -Xml $xml -Force -ErrorAction Stop | Out-Null"
+    subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script], input=xml, text=True, check=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def configure(raw):
@@ -89,7 +112,8 @@ def configure(raw):
     pending.replace(folder / 'connection.dat')
     (folder / 'stop').unlink(missing_ok=True)
     pythonw=install_startup()
-    subprocess.Popen([str(pythonw), '-m', 'application_agent.background', 'run'], cwd=ROOT,
+    install_recovery_task()
+    subprocess.Popen([str(pythonw), '-m', 'application_agent.supervisor'], cwd=ROOT,
                      creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -218,7 +242,7 @@ def setup_window():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['setup','run','assist','status','stop','uninstall','clear-sessions','register-setup'])
+    parser.add_argument('action',choices=['setup','run','assist','status','stop','uninstall','clear-sessions','register-setup','repair-startup'])
     parser.add_argument('--legacy-pid',type=int,help=argparse.SUPPRESS)
     args=parser.parse_args()
     if args.action=='assist' and (not args.legacy_pid or args.legacy_pid<=0):parser.error('A previous runner process is required.')
@@ -228,6 +252,13 @@ def main():
     elif args.action=='register-setup':
         from .setup_launcher import register_setup_launcher
         print('Registered setup link:',register_setup_launcher())
+    elif args.action=='repair-startup':
+        # Repair installation only. Never replace credentials or clear Stop.
+        pythonw=install_startup()
+        install_recovery_task()
+        subprocess.Popen([str(pythonw),'-m','application_agent.supervisor'],cwd=ROOT,
+                         creationflags=subprocess.CREATE_NO_WINDOW,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        print('Background recovery installed. Existing credentials and live browsers are unchanged.')
     elif args.action in ('run','assist'):
         run(args.legacy_pid)
     elif args.action=='status':
@@ -247,6 +278,7 @@ def main():
             unregister_setup_launcher()
             startup_link().unlink(missing_ok=True)
             (data_dir()/'connection.dat').unlink(missing_ok=True)
+            subprocess.run(['schtasks.exe','/Delete','/TN',RECOVERY_TASK_NAME,'/F'],creationflags=subprocess.CREATE_NO_WINDOW,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         print('Background agent stopping.' if args.action=='stop' else 'Startup and local credential removed. Disconnect in CyberApply Settings to revoke the server credential.')
 
 

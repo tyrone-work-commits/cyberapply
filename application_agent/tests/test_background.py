@@ -88,9 +88,10 @@ class BackgroundTests(unittest.TestCase):
     def test_setup_stores_only_ciphertext_and_starts_without_secret_arguments(self):
         with TemporaryDirectory() as folder:
             raw='{"site":"https://cyberapply-internal.covenda-1182.chatgpt.site","token":"ca2.owner.'+'a'*64+'"}'
-            with patch('application_agent.background.data_dir',return_value=Path(folder)), patch('application_agent.background.install_startup',return_value=Path('pythonw.exe')), patch('application_agent.background.subprocess.Popen') as launch:
+            with patch('application_agent.background.data_dir',return_value=Path(folder)), patch('application_agent.background.install_startup',return_value=Path('pythonw.exe')), patch('application_agent.background.install_recovery_task'), patch('application_agent.background.subprocess.Popen') as launch:
                 configure(raw)
                 saved=(Path(folder)/'connection.dat').read_bytes()
                 self.assertNotIn(raw.encode(),saved)
                 self.assertEqual(protect(saved,decrypt=True),raw.encode())
                 self.assertNotIn('ca2.',str(launch.call_args))
+                self.assertEqual(launch.call_args.args[0][-1],'application_agent.supervisor')
