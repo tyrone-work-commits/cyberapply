@@ -12,9 +12,9 @@ eq((await call('/api/application-agent/claim',{method:'POST',headers:worker,body
 const task=(await call('/api/application-agent/claim',{method:'POST',headers:worker,body:{profileAnswersVersion:5,manualSubmitVersion:4,verificationHandoffVersion:2}})).data.task,ids={requestId:task.requestId,claimId:task.claimId},id=randomUUID();
 
 const workerPath='/api/application-agent/manual-submit',ownerPath='/api/applications/manual-submit',query='?requestId='+task.requestId;
-const begin={...ids,id,event:'ready',browserHealthVersion:1,browserSessionId:randomUUID(),challengeHosts:['www.google.com'],report:{journey:{version:1,submit_click_attempts:0,possible_delivery:false}}};
+const begin={...ids,id,event:'ready',browserHealthVersion:1,recaptchaReadinessVersion:1,browserSessionId:randomUUID(),challengeHosts:['www.google.com'],report:{journey:{version:1,submit_click_attempts:0,possible_delivery:false}}};
 eq((await call(workerPath,{method:'POST',headers:worker,body:{...begin,challengeHosts:['evil.test']}})).status,409);
-let r=await call(workerPath,{method:'POST',headers:worker,body:begin});eq(r.status,200);eq(r.data.session.state,'ready');eq(r.data.session.expiresAt,undefined);
+let r=await call(workerPath,{method:'POST',headers:worker,body:begin});eq(r.status,200);eq(r.data.session.state,'ready');eq(r.data.session.recaptchaReadinessVersion,1);eq(r.data.session.expiresAt,undefined);
 eq((await call(workerPath,{method:'POST',headers:worker,body:begin})).data.session.id,id);
 eq((await call(ownerPath+query,{headers:{}})).status,401);
 eq((await call(ownerPath+query,{headers:{'oai-authenticated-user-id':owner+'-other','oai-authenticated-user-email':'other@example.test'}})).status,404);
@@ -25,6 +25,17 @@ eq((await command('open',{approvedHosts:['www.google.com']})).status,409);
 eq((await command('open',{openConfirmed:false,approvedHosts:['www.google.com']})).status,409);
 eq((await command('open',{openConfirmed:true,approvedHosts:[]})).status,409);
 eq((await command('open',{openConfirmed:true,approvedHosts:['www.google.com']})).status,200);
+// Exact-command readiness never opens a window or changes applicant data.
+const loadCommand=(await call(ownerPath+query)).data.session.openCommandId;
+const loading={...begin,event:'poll',openPreparation:{commandId:loadCommand,state:'loading'}};
+let loadReply=await call(workerPath,{method:'POST',headers:worker,body:loading});eq(loadReply.status,200);eq(loadReply.data.session.openPreparation.state,'loading');eq(loadReply.data.session.openedCommandId,undefined);
+eq((await call(ownerPath+query)).data.health.open,'preparing');
+eq((await call(workerPath,{method:'POST',headers:worker,body:{...loading,openPreparation:{commandId:randomUUID(),state:'ready'}}})).data.session.openPreparation.state,'loading');
+eq((await call(workerPath,{method:'POST',headers:worker,body:{...loading,openPreparation:{commandId:loadCommand,state:'invented'}}})).status,400);
+eq((await call(workerPath,{method:'POST',headers:worker,body:{...loading,openedCommandId:loadCommand,openError:'recaptcha_unavailable',openPreparation:{commandId:loadCommand,state:'failed'}}})).status,200);
+eq((await call(ownerPath+query)).data.health.open,'failed');
+eq((await command('open',{openConfirmed:true})).status,200);eq((await call(ownerPath+query)).data.session.openPreparation,undefined);
+
 r=await call(workerPath,{method:'POST',headers:worker,body:{...ids,id,event:'poll'}});eq(r.data.session.openRequested,true);eq(r.data.session.approvedHosts,['www.google.com']);
 eq((await call(workerPath,{method:'POST',headers:worker,body:{...ids,id,event:'poll'}})).data.session.openRequested,false);
 eq((await command('open')).status,409);

@@ -7,6 +7,9 @@ from uuid import uuid4
 from .employer_verification import observed_recaptcha_error, recaptcha_resource
 from .submission_errors import observed_processing_error, submission_http_error
 from .submission_receipt import receipt_match, public_receipt_url, observed_email_verification
+from .recaptcha_readiness import recaptcha_load_state
+
+RECAPTCHA_OPEN_WAIT_SECONDS=45
 
 
 def protected_form(page, greenhouse=False):
@@ -56,12 +59,15 @@ class ManualSubmit:
         from .verification_handoff import BrowserHandoff
         BrowserHandoff.window(self,context,page,'minimized')
 
+    def recaptcha_state(self,page,hosts):
+        return recaptcha_load_state(page,hosts)
+
     def wait(self,context,page,report,journey,hosts,success,recaptcha=None,watch=None):
         self.context,self.page=context,page
         control=getattr(self,'window_control',None)
         if callable(getattr(control,'suspend',None)):control.suspend()
         browser_session=getattr(control,'session_id',self.id)
-        opened_command=None;open_error=None
+        opened_command=None;open_error=None;open_preparation=None;pending_command=None;open_started=0
         self.active=True;initial=page.url;session=None;state='ready';last_poll=0;last_event=None
         # Observe only event counts, never CAPTCHA values/tokens. No click is performed here.
         def observed(source,count):
@@ -128,7 +134,7 @@ class ManualSubmit:
                 # Keep the main report small enough for the bounded endpoint. No CV bytes.
                 snapshot={k:report[k] for k in ('journey','manual_submission','unresolved','submission_control') if k in report}
                 try:
-                    result=self.call(endpoint,{**self.ids,'id':self.id,'event':event,'browserHealthVersion':1,'browserSessionId':browser_session,**({'openedCommandId':opened_command} if opened_command else {}),**({'openError':open_error} if open_error else {}),'challengeHosts':sorted(recaptcha.pending) if recaptcha else [],**({'submissionHttpStatus':http_error} if event=='processing_error' and http_error else {}),'report':snapshot,**({'evidence':pending_evidence} if pending_evidence else {})})
+                    result=self.call(endpoint,{**self.ids,'id':self.id,'event':event,'browserHealthVersion':1,'recaptchaReadinessVersion':1,'browserSessionId':browser_session,**({'openedCommandId':opened_command} if opened_command else {}),**({'openError':open_error} if open_error else {}),**({'openPreparation':open_preparation} if open_preparation else {}),'challengeHosts':sorted(recaptcha.pending) if recaptcha else [],**({'submissionHttpStatus':http_error} if event=='processing_error' and http_error else {}),'report':snapshot,**({'evidence':pending_evidence} if pending_evidence else {})})
                     session=result['session'];last_event=event
                     report['manual_submission'].pop('connection',None)
                     if session['state']=='confirmed' and session.get('receipt'):pending_evidence=session['receipt']
@@ -151,18 +157,28 @@ class ManualSubmit:
                         if newly:report['manual_submission']['verification_resource_recovery']=recaptcha.restore(page,allow_removed_script=not self.delivery and self.human_attempts==0)
                     command=session.get('openCommandId')
                     if session.get('openRequested') and (not command or command!=opened_command):
-                        opened_command=command;open_error=None
-                        try:
-                            self.window(context,page);report['manual_submission']['window']='visible'
-                        except Exception:report['manual_submission']['window']='foreground_unavailable';open_error='window_unavailable'
+                        if pending_command!=(command or 'legacy'):
+                            pending_command=command or 'legacy';open_started=time.monotonic();open_error=None
+                        readiness=self.recaptcha_state(page,hosts)
+                        timed_out=time.monotonic()-open_started>=RECAPTCHA_OPEN_WAIT_SECONDS
+                        load_state='failed' if readiness=='loading' and timed_out else readiness
+                        open_preparation={'commandId':command,'state':load_state} if command else None
+                        report['manual_submission']['recaptcha_load']=load_state
+                        if readiness!='loading':
+                            opened_command=command
+                            try:
+                                self.window(context,page);report['manual_submission']['window']='visible'
+                            except Exception:report['manual_submission']['window']='foreground_unavailable';open_error='window_unavailable'
+                        elif timed_out:
+                            opened_command=command;open_error='recaptcha_unavailable'
                         # Report the exact Open result before another browser inspection or
                         # recording operation can delay it. Failure retries metadata only
                         # on the normal poll; the same nonce never focuses a second time.
                         if command:
                             try:
-                                self.call(endpoint,{**self.ids,'id':self.id,'event':'poll','browserHealthVersion':1,'browserSessionId':browser_session,'openedCommandId':command,**({'openError':open_error} if open_error else {}),'challengeHosts':sorted(recaptcha.pending) if recaptcha else [],'report':{k:report[k] for k in ('journey','manual_submission','unresolved','submission_control') if k in report}})
+                                self.call(endpoint,{**self.ids,'id':self.id,'event':'poll','browserHealthVersion':1,'recaptchaReadinessVersion':1,'browserSessionId':browser_session,**({'openedCommandId':command} if readiness!='loading' or timed_out else {}),**({'openError':open_error} if open_error else {}),**({'openPreparation':open_preparation} if open_preparation else {}),'challengeHosts':sorted(recaptcha.pending) if recaptcha else [],'report':{k:report[k] for k in ('journey','manual_submission','unresolved','submission_control') if k in report}})
                             except Exception:report['manual_submission']['connection']='waiting_to_reconnect'
-                        if watch and not open_error:
+                        if watch and readiness!='loading' and not open_error:
                             try:watch.set_control('manual')
                             except Exception:pass  # Recording failure is not window-opening failure.
                 except Exception:

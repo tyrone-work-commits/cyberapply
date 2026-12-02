@@ -51,3 +51,13 @@ test('email-code stage supersedes an earlier error without claiming completion',
  const a=fixture();a.manualSubmission.state='needs_submit';a.manualSubmission.processingError={at,source:'browser'};a.manualSubmission.verificationStage='email_code';assert.equal(progress(a,now).label,'Email verification needed');assert.equal(progress(a,now).canQueue,false);assert.equal(a.status,'processing');
  const {desktopNotices}=await import('../'+dir+'/desktop-notices.mjs');assert.equal(desktopNotices({applications:[a],jobs:[]},now)[0].kind,'input');
 });
+
+test('reCAPTCHA readiness stays distinct from Open timeout and resets on a new explicit Open',()=>{
+ const a=fixture();m.manualCommand(a,'manual','open',[],true);const commandId=a.manualSubmission.openCommandId;
+ a.manualSubmission.openRequestedAt=new Date(now-30000).toISOString();a.manualSubmission.openPreparation={commandId,state:'loading'};
+ const before=structuredClone(a);assert.equal(health('owner',a,row(),now).open,'preparing');assert.equal(progress(a,now,health('owner',a,row(),now)).label,'Waiting for reCAPTCHA to load');assert.deepEqual(a,before);
+ a.manualSubmission.openPreparation.commandId='another-command';assert.equal(health('owner',a,row(),now).open,'timed_out');
+ a.manualSubmission.openPreparation={commandId,state:'failed'};a.manualSubmission.openedCommandId=commandId;a.manualSubmission.openError='recaptcha_unavailable';
+ assert.equal(health('owner',a,row(),now).open,'failed');assert.equal(progress(a,now,health('owner',a,row(),now)).label,'reCAPTCHA could not load');
+ m.manualCommand(a,'manual','open',[],true);assert.notEqual(a.manualSubmission.openCommandId,commandId);assert.equal(a.manualSubmission.openPreparation,undefined);assert.equal(a.manualSubmission.openError,undefined);assert.deepEqual(a.cv,before.cv);assert.deepEqual(a.confirmedAnswers,before.confirmedAnswers);assert.deepEqual(a.claim,before.claim);
+});

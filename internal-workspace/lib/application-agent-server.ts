@@ -123,7 +123,7 @@ export async function manualSubmitOwner(request:Request){try{
 
 export async function manualSubmitWorker(request:Request){try{
  const user=await worker(request),url=new URL(request.url);
- const body=request.method==='POST'?claimBody.extend({id:z.string().uuid(),event:z.enum(['ready','needs_submit','processing_error','email_verification','poll','closed_before_submit','cancelled','confirmed']),submissionHttpStatus:z.number().int().min(400).max(599).optional(),browserHealthVersion:z.literal(1).optional(),browserSessionId:z.string().uuid().optional(),openedCommandId:z.string().uuid().optional(),openError:z.literal('window_unavailable').optional(),challengeHosts:z.array(z.string().max(100)).max(7).default([]),evidence:z.object({url:z.string().max(2000),text:z.string().trim().min(1).max(3000)}).strict().optional(),report:z.record(z.string(),z.unknown()).optional()}).strict().parse(await json(request)):null;
+ const body=request.method==='POST'?claimBody.extend({id:z.string().uuid(),event:z.enum(['ready','needs_submit','processing_error','email_verification','poll','closed_before_submit','cancelled','confirmed']),submissionHttpStatus:z.number().int().min(400).max(599).optional(),browserHealthVersion:z.literal(1).optional(),recaptchaReadinessVersion:z.literal(1).optional(),browserSessionId:z.string().uuid().optional(),openedCommandId:z.string().uuid().optional(),openError:z.enum(['window_unavailable','recaptcha_unavailable']).optional(),openPreparation:z.object({commandId:z.string().uuid(),state:z.enum(['loading','ready','not_required','failed'])}).strict().optional(),challengeHosts:z.array(z.string().max(100)).max(7).default([]),evidence:z.object({url:z.string().max(2000),text:z.string().trim().min(1).max(3000)}).strict().optional(),report:z.record(z.string(),z.unknown()).optional()}).strict().parse(await json(request)):null;
  const ids=body||claimBody.parse({requestId:url.searchParams.get('requestId'),claimId:url.searchParams.get('claimId')});
  for(let attempt=0;attempt<3;attempt++){
   const current=await load(user);stillConnected(current.state,user);
@@ -147,7 +147,7 @@ export async function manualSubmitWorker(request:Request){try{
    assertApplicationProfileCurrent(current.state,item);assertApplicationAuthorizationCurrent(current.state,item);
    const recovery=item.manualSubmission?.state==='reopening'&&item.manualSubmission.claimId===ids.claimId?item.manualSubmission:null;
    const approved=recovery?.approvedHosts||[],mayOpen=!!recovery?.reopenConfirmedAt&&body.challengeHosts.every(host=>approved.includes(host));
-   item.manualSubmission={id:body.id,claimId:ids.claimId,state:'ready',at:now,updatedAt:now,challengeHosts:body.challengeHosts,approvedHosts:approved.filter(host=>body.challengeHosts.includes(host)),openRequested:mayOpen,...(recovery?.retryAfterErrorAt?{retryAfterErrorAt:recovery.retryAfterErrorAt}:{}),...(body.browserHealthVersion===1&&body.browserSessionId?{browserHealthVersion:1 as const,browserSessionId:body.browserSessionId}:{})};h=item.manualSubmission;
+   item.manualSubmission={id:body.id,claimId:ids.claimId,state:'ready',at:now,updatedAt:now,challengeHosts:body.challengeHosts,approvedHosts:approved.filter(host=>body.challengeHosts.includes(host)),openRequested:mayOpen,...(recovery?.retryAfterErrorAt?{retryAfterErrorAt:recovery.retryAfterErrorAt}:{}),...(body.browserHealthVersion===1&&body.browserSessionId?{browserHealthVersion:1 as const,browserSessionId:body.browserSessionId}:{}),...(body.recaptchaReadinessVersion===1?{recaptchaReadinessVersion:1 as const}:{})};h=item.manualSubmission;
   }else if(h.id!==body.id)throw new DomainError('Another exact browser owns this submission.',409);
   if(h.browserSessionId&&body.browserSessionId&&h.browserSessionId!==body.browserSessionId)throw new DomainError('This is not the browser that owns this manual session.',409);
   const touchBrowser=async()=>{if(body.browserHealthVersion===1&&body.browserSessionId){
@@ -159,8 +159,10 @@ export async function manualSubmitWorker(request:Request){try{
   const mergedReport=body.report?mergeManualReport(item.report,body.report):item.report;
   const criticalChanged=JSON.stringify(mergedReport?.journey)!==JSON.stringify(item.report?.journey)||JSON.stringify(mergedReport?.manual_submission)!==JSON.stringify(item.report?.manual_submission);
   const newAck=!!body.openedCommandId&&body.openedCommandId===h.openCommandId&&(h.openedCommandId!==body.openedCommandId||h.openError!==body.openError);
+  const preparationChanged=!!body.openPreparation&&body.openPreparation.commandId===h.openCommandId&&JSON.stringify(body.openPreparation)!==JSON.stringify(h.openPreparation);
   const pendingOpen=!!h.openCommandId&&h.openedCommandId!==h.openCommandId&&!newAck;
-  if(body.event==='poll'&&!h.openRequested&&!newAck&&!criticalChanged&&body.challengeHosts.every(host=>h!.challengeHosts.includes(host)))return response({session:{...h,...(body.browserHealthVersion===1?{openRequested:pendingOpen}: {})}});
+  if(body.event==='poll'&&!h.openRequested&&!newAck&&!preparationChanged&&!criticalChanged&&body.challengeHosts.every(host=>h!.challengeHosts.includes(host)))return response({session:{...h,...(body.browserHealthVersion===1?{openRequested:pendingOpen}: {})}});
+  if(preparationChanged)h.openPreparation=body.openPreparation;
   if(newAck){h.openedCommandId=body.openedCommandId;h.openError=body.openError;}
   if((h.openRequested||pendingOpen)&&!h.browserExposedAt)h.browserExposedAt=now;
   if(body.browserHealthVersion===1&&h.openRequested&&!h.openCommandId){h.openCommandId=crypto.randomUUID();h.openRequestedAt=now;}

@@ -66,6 +66,8 @@ export function applicationProgress(application:ApplicationRequest,now=Date.now(
     if(['ready','needs_submit'].includes(manual.state)&&browserHealth){
       if(browserHealth.state==='checking'){label='Checking browser session';description='Checking whether this exact filled application browser is still connected.';}
       else if(browserHealth.state==='not_reporting'){label='Browser session disconnected';description='This exact application browser is no longer reporting. A running agent does not restore an old browser’s memory. Your CV and saved answers remain; do not submit again while the outcome is uncertain.';}
+      else if(browserHealth.open==='preparing'){label='Waiting for reCAPTCHA to load';description='The filled browser stays hidden until its verification component loads. Your answers remain intact; no Submit is clicked.';}
+      else if(browserHealth.open==='failed'&&manual.openError==='recaptcha_unavailable'){label='reCAPTCHA could not load';description='The window stayed hidden with your filled answers intact. Check the connection and retry Open in this same session.';}
       else if(browserHealth.open==='failed'){label='Browser did not open';description='The browser reported that it could not show its window. Check its connection below; no new application was started.';}
       else if(browserHealth.open==='timed_out'){label='Waiting for browser confirmation';description='The Open acknowledgement is delayed. Chrome may already be open; this is not a confirmed failure. The app is still checking the same browser, without restarting the application.';}
       else if(browserHealth.open==='pending'){label='Opening browser';description='Your Open request was saved. Waiting for this exact browser to confirm it opened.';}

@@ -13,6 +13,8 @@ class Actor(ManualSubmit):
         self.close=close;self.close_after_click=close_after_click
         self.posts=posts;self.cancel=cancel;self.outage=outage;self.red=red;self.events=[];self.session=None;self.notifications=0;self.calls=0;self.windows=0;self.real_pages=[];self.minimized=0;self.open_issued=False
         super().__init__(self.api,{'requestId':'one','claimId':'fixture-claim'},notify=self.notification)
+    # These submission-policy fixtures do not model the separate provider widget.
+    def recaptcha_state(self,page,hosts):return 'not_required'
     def notification(self):self.notifications+=1;return True
     def minimize(self,context,page):self.context=context;self.page=page;self.minimized+=1
     def window(self,context,page):
@@ -138,6 +140,7 @@ def test_repeated_exact_open_nonce_is_acknowledged_without_refocusing_or_submitt
     posts=[];calls=[];opened=[]
     nonce='5a814bd1-4d80-42e3-8d60-8cf850a49501'
     class NoSubmit(ManualSubmit):
+        def recaptcha_state(self,page,hosts):return 'not_required'
         def minimize(self,context,page):self.page=page
         def window(self,context,page):opened.append(id(page))
         def api(self,path,body):
