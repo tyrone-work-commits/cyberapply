@@ -6,6 +6,8 @@ assert.match(javascript,/new MediaSource/,'The production player must stream bou
 assert.match(javascript,/addSourceBuffer/);assert.match(javascript,/Go live/);assert.match(javascript,/Live timeline controls/);
 assert.match(javascript,/watch-recording-/,'Saved recording actions must be packaged.');
 assert.match(javascript,/Download video/);
+assert.match(javascript,/Video quality/,'Both video views must package the quality selector.');
+assert.match(javascript,/VideoEncoder/,'Lower quality must encode real video rather than resize its display.');
 assert.doesNotMatch(javascript,/new Worker\(new URL\([^)]*file:/,'Playback must not depend on a local worker path.');
 assert.doesNotMatch(javascript,/recording-remux\.worker-/,'Full recordings must not be combined into one browser-memory Blob.');
 console.log('PASS production video: live and recorded actions, bounded MediaSource playback and download control without a local worker dependency.');

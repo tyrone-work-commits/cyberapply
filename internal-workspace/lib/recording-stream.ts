@@ -1,5 +1,6 @@
 import {RecordingLoader} from './recording-loader';
 import {recordingFragment,type RecordingFormat} from './recording-fragments';
+import {recordingQuality} from './recording-quality';
 export type StreamPart={url:string;start:number;duration:number};
 
 // A small sliding browser buffer. Seeking fetches the requested checkpoints
@@ -7,11 +8,12 @@ export type StreamPart={url:string;start:number;duration:number};
 export class RecordingStream{
  readonly url:string;private media=new MediaSource();private buffer:SourceBuffer|null=null;private loader=new RecordingLoader(undefined,1);
  private parts:StreamPart[]=[];private duration=0;private format:RecordingFormat|undefined;private disposed=false;private busy=false;private again=false;private loaded=new Set<string>();
- constructor(private video:HTMLVideoElement,private error:(message:string)=>void,private buffered?:()=>void){
+ private controller=new AbortController();
+ constructor(private video:HTMLVideoElement,private error:(message:string)=>void,private buffered?:()=>void,private quality?:{height?:number;source?:(format:RecordingFormat)=>void}){
   this.url=URL.createObjectURL(this.media);this.media.addEventListener('sourceopen',this.pump);video.addEventListener('timeupdate',this.pump);video.addEventListener('seeking',this.pump);
  }
  update(parts:StreamPart[],duration:number){this.parts=parts;this.duration=duration;void this.pump();}
- close(){this.disposed=true;this.loader.close();this.video.removeEventListener('timeupdate',this.pump);this.video.removeEventListener('seeking',this.pump);this.media.removeEventListener('sourceopen',this.pump);URL.revokeObjectURL(this.url);}
+ close(){this.disposed=true;this.controller.abort();this.loader.close();this.video.removeEventListener('timeupdate',this.pump);this.video.removeEventListener('seeking',this.pump);this.media.removeEventListener('sourceopen',this.pump);URL.revokeObjectURL(this.url);}
  private change(action:()=>void){return new Promise<void>((resolve,reject)=>{
   const buffer=this.buffer!;let timer:ReturnType<typeof setTimeout>;
   const done=()=>{clearTimeout(timer);buffer.removeEventListener('updateend',ok);buffer.removeEventListener('error',bad);};
@@ -37,7 +39,12 @@ export class RecordingStream{
    for(const part of wanted){
     if(this.disposed)break;if(this.loaded.has(part.url))continue;
     this.loader.retain([part.url]);const bytes=await this.loader.load(part.url);if(this.disposed)break;
-    const fragment=recordingFragment(bytes.slice(0),part.start,this.duration,0,this.format);
+    let fragment=recordingFragment(bytes.slice(0),part.start,this.duration);
+    this.quality?.source?.(fragment.format);
+    if(this.quality?.height&&this.quality.height<fragment.format.height){
+     const converted=await recordingQuality(bytes.slice(0),this.quality.height,this.controller.signal);
+     if(this.disposed)break;fragment=recordingFragment(converted,part.start,this.duration,0,this.format);
+    }else if(this.format&&JSON.stringify(fragment.format)!==JSON.stringify(this.format))throw Error('The recording checkpoint formats do not match.');
     if(Math.abs(fragment.duration-part.duration)>.25)throw Error('The recording checkpoint duration does not match its index.');
     if(!this.buffer){
      const mime='video/mp4; codecs="'+fragment.format.codec+'"';if(!MediaSource.isTypeSupported(mime))throw Error('This browser cannot play the recorded video. Download it or use an updated Chrome browser.');
