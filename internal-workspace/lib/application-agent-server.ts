@@ -23,7 +23,7 @@ import {currentHandoff,handoffCommand,requestCloseReturn,isHumanAgentQuestion,in
 import { env } from 'cloudflare:workers';
 import { z } from 'zod';
 import { DomainError, record, type State } from './cyber-domain';
-import { identity, load, save, files, response, failure, type Identity } from './cyber-store';
+import { identity, load, loadApplicationMedia, save, files, response, failure, type Identity } from './cyber-store';
 import { activeClaim, claimApplication, completeApplication, renewApplicationClaim, resultDeliverySeen, assertApplicationProfileCurrent, assertApplicationAuthorizationCurrent } from './application-agent-state';
 import { runnerPresence, type PresenceRow } from './agent-presence';
 import {watchStorageKeys,VIDEO_SLOTS} from './agent-watch-storage';
@@ -247,7 +247,7 @@ export async function verificationOwner(request:Request){try{
  if(body)sameOrigin(request);
  const id=body?.requestId||watchId.parse(url.searchParams.get('requestId'));
  for(let attempt=0;attempt<3;attempt++){
-  const current=await load(user),item=current.state.applications?.find(item=>item.id===id);if(!item)throw new DomainError('This application is not in your workspace.',404);
+  const current=await loadApplicationMedia(user,id),item=current.state.applications?.find(item=>item.id===id);if(!item)throw new DomainError('This application is not in your workspace.',404);
   if(!body){const h=currentHandoff(item);return response({active:!!h&&['waiting','opening','opened','resuming'].includes(h.state),handoff:h||null});}
   if(body.command!=='cancel')assertApplicationAuthorizationCurrent(current.state,item);
   if(body.command==='resume')assertApplicationProfileCurrent(current.state,item);
@@ -439,7 +439,7 @@ type VideoManifest={claimId:string;streamId:string;mimeCodec:string;oldest:numbe
 const watchId=z.string().min(1).max(300);
 const codec=z.string().regex(/^video\/mp4; codecs="avc1\.[0-9A-Fa-f]{6}"$/);
 async function watchItem(user:Identity,id:string){
- const current=await load(user),item=current.state.applications?.find(item=>item.id===id);
+ const current=await loadApplicationMedia(user,id),item=current.state.applications?.find(item=>item.id===id);
  if(!item)throw new DomainError('This application is not in your workspace.',404);
  return {current,item};
 }
@@ -527,7 +527,7 @@ export async function saveRecording(request:Request){
  let writtenKey:string|undefined,cleanupOwner:string|undefined,cleanupRequest:string|undefined;
  try{
   const user=await worker(request),url=new URL(request.url),ids=claimBody.parse({requestId:url.searchParams.get('requestId'),claimId:url.searchParams.get('claimId')});
-  const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,ids.requestId,current,ids.claimId);
+  const current=await loadApplicationMedia(user,ids.requestId);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,ids.requestId,current,ids.claimId);
   if(!recordingClaimValid(item,ids.claimId))throw new DomainError('This recording does not match a recent application run.',409);
   await rememberPrivateVideoTitle(user,ids.requestId,current);
   const partValue=url.searchParams.get('part'),part=partValue===null?undefined:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).parse(partValue);
@@ -548,7 +548,7 @@ export async function saveRecording(request:Request){
   const result=settled[1];if(result.status==='fulfilled'&&!result.value){const same=await files().head(key);if(same?.customMetadata?.sha256!==checksum)throw new DomainError('A different recording is already saved for this run.',409);return response({saved:true,alreadySaved:true});}
   writtenKey=key;cleanupOwner=user.userId;cleanupRequest=ids.requestId;
   // Do not leave a video behind if its owner/application was deleted during upload.
-  const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,ids.requestId,latest,ids.claimId);
+  const latest=await loadApplicationMedia(user,ids.requestId);stillConnected(latest.state,user);await privateVideoWorkerItem(user,ids.requestId,latest,ids.claimId);
   writtenKey=undefined;return response({saved:true,attempt:ids.claimId});
  }catch(error){
   if(writtenKey)try{await files().delete(writtenKey);}catch{
@@ -570,7 +570,8 @@ export async function recordingViewer(request:Request,library=false){try{
   // even when older history fills the first page.
   const currentItem=context;
   const latestOptions={...options,prefix:prefix+(currentItem.claimId||''),limit:100,cursor:undefined};
-  const [page,latestPage,statusObject]=await Promise.all([files().list(options),currentItem.claimId?files().list(latestOptions):null,currentItem.claimId?files().get(recordingStatusKey(user.userId,id,currentItem.claimId)):null]);
+  const [page,statusObject]=await Promise.all([files().list(options),currentItem.claimId?files().get(recordingStatusKey(user.userId,id,currentItem.claimId)):null]);
+  const latestPage=page.truncated&&currentItem.claimId?await files().list(latestOptions):null;
   const objects=[...new Map([...page.objects,...(latestPage?.objects||[])].map(object=>[object.key,object])).values()];
   const media=objects.filter((object):object is NonNullable<typeof object>=>!!object).filter(object=>object.key.startsWith(prefix)&&/^[0-9a-f-]{36}(?:-part-\d{3,16})?\.mp4$/.test(object.key.slice(prefix.length))).map(object=>({attempt:object.customMetadata?.claimId,duration:Number(object.customMetadata?.duration||0),startedAt:object.customMetadata?.startedAt,recordedAt:object.customMetadata?.recordedAt,partial:object.customMetadata?.partial==='true',reason:object.customMetadata?.reason||'',size:object.size,part:object.customMetadata?.part===undefined?null:Number(object.customMetadata.part)})).filter(item=>item.attempt);
   const groups=new Map<string,typeof media>();for(const item of media){const group=groups.get(item.attempt!)||[];group.push(item);groups.set(item.attempt!,group);}
@@ -593,11 +594,11 @@ export async function recordingViewer(request:Request,library=false){try{
 export async function recordingStatus(request:Request){try{
  if(!SAVED_RECORDINGS_ENABLED){await discardRecordingBody(request);await worker(request);throw new DomainError(RECORDINGS_DISABLED_MESSAGE,410);}
  const user=await worker(request),body=claimBody.extend({state:z.enum(['capturing','upload_pending','saved','failed','interrupted']),code:z.enum(['','recording_limit','capture_interrupted','no_frames','runner_interrupted','upload_retrying']),parts:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),partial:z.boolean()}).strict().parse(await json(request));
- const current=await load(user);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,body.requestId,current,body.claimId);
+ const current=await loadApplicationMedia(user,body.requestId);stillConnected(current.state,user);const item=await privateVideoWorkerItem(user,body.requestId,current,body.claimId);
  if(!recordingClaimValid(item,body.claimId))throw new DomainError('This recording does not match an owned application run.',409);
  const key=recordingStatusKey(user.userId,body.requestId,body.claimId);
  await files().put(key,JSON.stringify({state:body.state,code:body.code,parts:body.parts,partial:body.partial,at:new Date().toISOString(),attempt:body.claimId}));
- try{const latest=await load(user);stillConnected(latest.state,user);await privateVideoWorkerItem(user,body.requestId,latest,body.claimId);}catch(error){await files().delete(key);throw error;}
+ try{const latest=await loadApplicationMedia(user,body.requestId);stillConnected(latest.state,user);await privateVideoWorkerItem(user,body.requestId,latest,body.claimId);}catch(error){await files().delete(key);throw error;}
  return response({saved:true});
 }catch(error){return failure(error instanceof z.ZodError?new DomainError('Invalid recording metadata.',400):error);}}
 

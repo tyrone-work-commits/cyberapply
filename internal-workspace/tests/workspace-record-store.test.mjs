@@ -38,3 +38,13 @@ test('targeted deletion leaves unrelated history byte-identical and preserves no
  assert.deepEqual(JSON.parse(sql.prepare('SELECT payload FROM cyber_revisions WHERE owner_id=?').get('other').payload),fixture());
  const stale=del.deletionHistoryUpdate('a','wrong-token',['application'],['draft'],true);assert.equal((await db.batch([db.prepare(stale.sql).bind(...stale.params)]))[0].meta.changes,0);sql.close();
 });
+
+test('media view reads only the chosen application and vacancy from one pinned revision',async()=>{
+ const {sql,db}=await database(),s=fixture();
+ for(let i=0;i<35;i++){s.jobs.push({...structuredClone(s.jobs[0]),id:'other-job-'+i});s.applications.push({...structuredClone(s.applications[0]),id:'other-app-'+i,jobId:'other-job-'+i});}
+ const row=await r.migrateWorkspaceRecords(db,'a',seed(sql,'a',s)),before=sql.prepare('SELECT count(*) n FROM cyber_workspace_records').get().n,readCounts=[];
+ const original=db.prepare.bind(db);db.prepare=query=>{const statement=original(query),bind=statement.bind;statement.bind=(...args)=>{if(query.startsWith('SELECT r.kind'))readCounts.push(JSON.parse(args[0]).length);return bind(...args);};return statement;};
+ const state=await r.readWorkspaceMediaState(db,'a',row.payload,'application');assert.deepEqual(state.applications,[s.applications[0]]);assert.deepEqual(d.liveState(state).jobs,[s.jobs[0]]);assert.deepEqual(state.newApplicationAgent,s.newApplicationAgent);assert.deepEqual(state.attachments,s.attachments);assert.deepEqual(state.accountProfile.employerQuestions,[]);assert.deepEqual(readCounts,[1,1]);
+ assert.equal(sql.prepare('SELECT count(*) n FROM cyber_workspace_records').get().n,before);
+ const missing=await r.readWorkspaceMediaState(db,'a',row.payload,'foreign');assert.equal(missing.applications.length,0);await assert.rejects(r.readWorkspaceMediaState(db,'other-owner',row.payload,'application'),/unavailable/);sql.close();
+});

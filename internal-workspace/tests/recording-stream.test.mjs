@@ -26,3 +26,18 @@ test('new footage reports buffer completion without seeking past the point where
   f.player.update(f.parts(2),4);await ready(()=>f.buffered===2);assert.equal(f.video.currentTime,2);assert.equal(f.media.duration,4);assert.ok(f.requests.includes('https://fixture.example/part-1'));assert.deepEqual(f.errors,[]);
  }finally{f.close();}
 });
+
+test('starting at the live edge fetches its checkpoint first instead of downloading the beginning',async()=>{
+ const f=fixture();try{
+  f.player.close();const {RecordingStream}=await import('../'+dir+'/recording-stream.mjs');const player=new RecordingStream(f.video,message=>f.errors.push(message),undefined,{start:69});
+  player.update(f.parts(35),70);f.open();await ready(()=>f.requests.length>0);assert.equal(f.requests[0],'https://fixture.example/part-34');assert.ok(!f.requests.includes('https://fixture.example/part-0'));player.close();
+ }finally{f.close();}
+});
+
+test('a known small next checkpoint downloads while the current checkpoint is waiting',async()=>{
+ const f=fixture(),pending=[];try{
+  globalThis.fetch=(url,{signal})=>new Promise((resolve,reject)=>{f.requests.push(url);pending.push(()=>resolve(new Response(bytes,{headers:{'Content-Type':'video/mp4'}})));signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});
+  f.player.update(f.parts(2).map(p=>({...p,size:bytes.length})),4);f.open();await ready(()=>f.requests.length===2);assert.deepEqual(f.requests,['https://fixture.example/part-0','https://fixture.example/part-1']);
+  pending.forEach(resolve=>resolve());await ready(()=>f.buffered===1);assert.deepEqual(f.errors,[]);
+ }finally{f.close();}
+});

@@ -15,7 +15,7 @@ import { discover, mergeDiscovery } from './job-discovery';
 import { defaultSearch } from './job-catalog';
 import {fetchEmployerQuestions,mergeEmployerQuestionChoices,mergeApplicationQuestionChoices} from './employer-question-options';
 import { liveSearchCooldown, type SearchCooldown } from './search-cooldown';
-import {migrateWorkspaceRecords,readWorkspaceRecordState,prepareWorkspaceRecordWrite,deleteWorkspaceRecordStatements} from './workspace-record-store';
+import {migrateWorkspaceRecords,readWorkspaceRecordState,readWorkspaceMediaState,prepareWorkspaceRecordWrite,deleteWorkspaceRecordStatements} from './workspace-record-store';
 
 export type Identity = { userId: string; email: string; displayName: string };
 export type Snapshot = { revision: number; updatedAt: string; state: State; searchCooldown:SearchCooldown };
@@ -43,6 +43,14 @@ export async function load(user: Identity): Promise<Snapshot> {
   if(JSON.parse(row.payload).__deleting===true)throw new DomainError('Your CyberApply account deletion is in progress. Open Account to retry cleanup.',409);
   const state=retireLocalAgent(await readWorkspaceRecordState(db(),user.userId,row.payload));state.jobs=state.jobs.map(job=>job.extracted?job:enrichJob(job));
   return {revision:row.revision, updatedAt:row.updated_at, state, searchCooldown:liveSearchCooldown(state.discovery?.lastSearch.at)};
+}
+/** Narrow, read-only video view. Does not migrate, enrich or write workspace data. */
+export async function loadApplicationMedia(user:Identity,id:string):Promise<Snapshot>{
+ const row=await db().prepare('SELECT revision,payload,updated_at FROM cyber_workspaces WHERE owner_id=?').bind(user.userId).first<{revision:number;payload:string;updated_at:string}>();
+ if(!row)throw new DomainError('This application is not in your workspace.',404);
+ if(JSON.parse(row.payload).__deleting===true)throw new DomainError('Your CyberApply account deletion is in progress.',409);
+ const state=retireLocalAgent(await readWorkspaceMediaState(db(),user.userId,row.payload,id));
+ return {revision:row.revision,updatedAt:row.updated_at,state,searchCooldown:liveSearchCooldown(state.discovery?.lastSearch.at)};
 }
 export async function save(user: Identity, expected: number, state: State, action: string): Promise<Snapshot> {
   if (!Number.isSafeInteger(expected) || expected < 0) throw new DomainError('A current workspace revision is required.');

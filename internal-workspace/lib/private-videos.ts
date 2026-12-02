@@ -1,6 +1,6 @@
 import {env} from 'cloudflare:workers';
 import {z} from 'zod';
-import {files,identity,load,response,failure,type Identity,type Snapshot} from './cyber-store';
+import {files,identity,loadApplicationMedia,response,failure,type Identity,type Snapshot} from './cyber-store';
 import {DomainError,type ApplicationRequest,type Job} from './cyber-domain';
 import {recordingPrefix,recordingClaimValid,retainedRecordingClaim} from './application-recordings';
 import {watchStorageKeys} from './agent-watch-storage';
@@ -22,7 +22,7 @@ export async function rememberPrivateVideoTitle(user:Identity,id:string,current:
  await db().prepare("INSERT INTO cyber_private_videos(owner_id,request_id,title,company,last_claim,claim_at,created_at,updated_at,application_deleted,state) SELECT ?,?,?,?,?,?,?,?,0,'saved' WHERE EXISTS (SELECT 1 FROM cyber_workspaces WHERE owner_id=? AND revision=? AND json_extract(payload,'$.__deleting') IS NULL) ON CONFLICT(owner_id,request_id) DO UPDATE SET state='saved',title=excluded.title,company=excluded.company,last_claim=excluded.last_claim,claim_at=excluded.claim_at,updated_at=excluded.updated_at WHERE cyber_private_videos.application_deleted=0 AND cyber_private_videos.state='deleted'").bind(user.userId,id,job.title,job.company,item.claim?.id||null,item.claim?.at||null,item.at,new Date().toISOString(),user.userId,current.revision).run();
 }
 export async function privateVideoContext(user:Identity,id:string,library=false,loaded?:Snapshot){
- const current=loaded||await load(user),row=await assertPrivateVideoAvailable(user.userId,id);
+ const current=loaded||await loadApplicationMedia(user,id),row=await assertPrivateVideoAvailable(user.userId,id);
  const item=[...(current.state.applications||[]),...(current.state.applicationArchive?.applications||[])].find(a=>a.id===id&&a.agentVersion===2),job=current.state.jobs.find(j=>j.id===item?.jobId);
  if(!item)throw new DomainError('This application and its recording are no longer available.',404);
  return {current,item,row,claimId:item?(item.claim?.id||null):(row?.last_claim||null),status:item?.agentStop?.state==='stopped'?'stopped':item?.status||'archived',updatedAt:item?.result?.at||row?.updated_at||item?.at||new Date(0).toISOString(),employer:{title:row?.title||job?.title||'Job title unavailable',company:row?.company||job?.company||'Employer unavailable',url:item?applicationEmployerLink(item,job):null}};

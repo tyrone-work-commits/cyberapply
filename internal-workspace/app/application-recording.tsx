@@ -52,7 +52,7 @@ export function ApplicationRecording({requestId,onClose,embedded=false,dvr=false
  useEffect(()=>{let cancelled=false;setCanConvert(false);if(sourceSize.height>240){const size=qualityDimensions(sourceSize.width,sourceSize.height,240);void supportsVideoQuality(size.width,size.height).then(supported=>{if(!cancelled)setCanConvert(supported);});}return()=>{cancelled=true;};},[sourceSize.width,sourceSize.height]);
  const downloadName='CyberApply-'+([snapshot?.employer.company,snapshot?.employer.title].filter(Boolean).join('-')||requestId).replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,130)+'.mp4';
  function partsForStream(){
-  let start=0;return (timeline?.parts||[]).map(part=>{const row={url:base+'&attempt='+encodeURIComponent(part.attempt)+(part.part===null?'':'&part='+part.part),start,duration:part.duration};start+=part.duration;return row;});
+  let start=0;return (timeline?.parts||[]).map(part=>{const row={url:base+'&attempt='+encodeURIComponent(part.attempt)+(part.part===null?'':'&part='+part.part),start,duration:part.duration,size:part.size};start+=part.duration;return row;});
  }
  const hasTimeline=!!timeline;
  useEffect(()=>{
@@ -68,7 +68,7 @@ export function ApplicationRecording({requestId,onClose,embedded=false,dvr=false
    if(dvr&&follow.current&&!swapping.current&&node.readyState>=2&&Number.isFinite(node.duration)&&node.currentTime<node.duration-.1){
     setAtEnd(false);if(node.paused)void node.play().catch(()=>{});
    }
-  },{height:quality==='original'?undefined:quality,source:format=>setSourceSize(previous=>previous.width===format.width&&previous.height===format.height?previous:{width:format.width,height:format.height})});stream.current=player;
+  },{height:quality==='original'?undefined:quality,start:resume.current.time,source:format=>setSourceSize(previous=>previous.width===format.width&&previous.height===format.height?previous:{width:format.width,height:format.height})});stream.current=player;
   player.update(partsForStream(),timeline!.duration);
   setMedia({requestId,url:player.url,signature:'stream',preview:false,offset:0});
   return()=>{if(!swapping.current&&node.readyState>=1)resume.current={requestId,time:node.currentTime,paused:node.paused};swapping.current=true;player.close();if(stream.current===player)stream.current=null;};

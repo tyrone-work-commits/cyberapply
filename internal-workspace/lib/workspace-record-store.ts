@@ -42,6 +42,18 @@ function assemble(root:Root,found:Map<string,Row>):State{
 export async function readWorkspaceRecordState(db:D1Database,owner:string,payload:string):Promise<State>{
  const root=JSON.parse(payload) as Root;return assemble(root,await rows(db,owner,refs(root)));
 }
+/** Read-only media authorization: hydrate only this application and vacancy.
+ * References pin both reads to one revision. Never pass this partial state to save.
+ */
+export async function readWorkspaceMediaState(db:D1Database,owner:string,payload:string,id:string):Promise<State>{
+ const root=JSON.parse(payload) as Root,all=refs(root);
+ if(!root.__workspaceRecords)return expandWorkspaceStorage(root);
+ const selected=all.filter(r=>['application','archived_application'].includes(r.kind)&&r.id===id),found=await rows(db,owner,selected);
+ const jobIds=new Set([...found.values()].map(row=>JSON.parse(row.payload).jobId));
+ const jobs=all.filter(r=>r.kind==='job'&&jobIds.has(r.id));
+ for(const [key,row] of await rows(db,owner,jobs))found.set(key,row);
+ return assemble({...root,__workspaceRecords:{version:1,entries:[...selected,...jobs]}},found);
+}
 /** One query for a page of history, retaining owner isolation and order. */
 export async function readWorkspaceRecordPage(db:D1Database,owner:string,payloads:string[]){
  const roots=payloads.map(p=>JSON.parse(p) as Root),unique=new Map(roots.flatMap(refs).map(r=>[key(r),r]));
