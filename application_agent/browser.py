@@ -142,7 +142,7 @@ INSPECT = """() => {
       const label=(type==='radio'&&groupQuestion?groupQuestion:type==='checkbox'&&groupQuestion&&groupQuestion.toLowerCase()!==optionLabel.toLowerCase()?groupQuestion+' — '+optionLabel:optionLabel).slice(0,4000);
       return {id,domId:e.id||'',label,type,phoneCountry:!!phoneCountry,optionLabel,optionValue:e.value||'',group:type==='radio'?((e.name||e.id)+'@'+[...document.forms].indexOf(e.form)):'',groupQuestion,
         multiple:e.tagName==='SELECT'?!!e.multiple:e.hasAttribute('aria-multiselectable')?e.getAttribute('aria-multiselectable')==='true':null,nativeControl:['INPUT','SELECT','TEXTAREA'].includes(e.tagName),numeric:e.type==='number'||['numeric','decimal'].includes(e.inputMode),
-        required:e.required||e.getAttribute('aria-required')==='true',
+        required:e.required||e.getAttribute('aria-required')==='true',maxLength:typeof e.maxLength==='number'&&e.maxLength>=0?e.maxLength:null,
         options:e.options?[...e.options].map(o=>o.text):peers.map(x=>[...(x.labels||[])].map(labelText).join(' ').trim()),
         value:e.value||'',checked:e.checked||e.getAttribute('aria-checked')==='true'};
     });
@@ -584,7 +584,7 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                     choices,truncated=choice_catalog(observed.get('options') or [],limit,observed.get('optionsTruncated'))
                     observed.update(options=choices,optionsTruncated=truncated)
                     if (label,kind) not in known:
-                        questions.append({'question':label,'field_type':kind,'options':choices,**({'multiple':observed['multiple']} if isinstance(observed.get('multiple'),bool) else {}),'optionsSource':'browser_form','optionsTruncated':bool(observed.get('optionsTruncated')),**({'checkboxLabel':observed.get('optionLabel','')} if kind=='checkbox' else {})});known.add((label,kind))
+                        questions.append({'question':label,'field_type':kind,'options':choices,**({'maxLength':observed['maxLength']} if isinstance(observed.get('maxLength'),int) else {}),**({'multiple':observed['multiple']} if isinstance(observed.get('multiple'),bool) else {}),'optionsSource':'browser_form','optionsTruncated':bool(observed.get('optionsTruncated')),**({'checkboxLabel':observed.get('optionLabel','')} if kind=='checkbox' else {})});known.add((label,kind))
                     elif choices:
                         next(q for q in questions if q['question']==label and q['field_type']==kind).update(options=choices,multiple=bool(observed.get('multiple')),optionsSource='browser_form',optionsTruncated=bool(observed.get('optionsTruncated')))
                 plan = planner(payload, fields, report["research"])
@@ -789,12 +789,22 @@ def execute_application(payload, cv_bytes, *, submit=False, allowed_hosts=(), pl
                                     continue
                                 expected_values[field['id']]=('select',value)
                             elif kind in ("text", "email", "tel", "url", "number", "textarea", "search", "date"):
+                                from .text_fields import prepare_text
+                                actual_limit=control.evaluate('e=>typeof e.maxLength==="number"?e.maxLength:-1')
+                                value,problem=prepare_text({**field,'maxLength':actual_limit},answer)
+                                if problem:
+                                    unresolved.append({'field_id':field['id'],'question':field['label'],'field_type':kind,'maxLength':actual_limit,'source':'user_input','reason':problem,'suggested_value':str(answer['value'])})
+                                    continue
+                                answer={**answer,'value':value}
                                 def fill_saved():
                                     control.fill(value,timeout=min(timeout,3000))
                                     from .profile_answers import profile_field
                                     from .phone import matches_phone
                                     if not (matches_phone(control,value) if profile_field(field['label'])=='phone' else control.input_value()==value):raise TransientFormError('The field did not retain the saved answer.')
-                                recovery.run('fill_saved_answer',lambda:same_question(fill_saved),field['id'])
+                                try:recovery.run('fill_saved_answer',lambda:same_question(fill_saved),field['id'])
+                                except RecoveryStopped:
+                                    report['unresolved']=[*unresolved,{'field_id':field['id'],'question':field['label'],'field_type':kind,'source':'agent_recovery','reason':'The employer text control did not retain the saved answer after bounded repairs. Your answer is preserved; this is a technical field failure.','suggested_value':str(answer['value'])}]
+                                    raise
                                 from .profile_answers import profile_field
                                 expected_values[field['id']]=('phone' if profile_field(field['label'])=='phone' else 'value',value)
                             else:

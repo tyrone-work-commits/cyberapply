@@ -90,6 +90,7 @@ def deliver_questions(site,token,task,report,site_access_token=None):
         limit=choice_limit(label)
         options,truncated=choice_catalog(question.get('options') or [],limit,question.get('optionsTruncated'))
         row={'question':label,'field_type':kind[:50],**({'multiple':True} if question.get('multiple') else {}),'options':options,'optionsTruncated':truncated}
+        if isinstance(question.get('maxLength'),int) and not isinstance(question['maxLength'],bool) and 0<=question['maxLength']<=1000000:row['maxLength']=question['maxLength']
         answer=answers.get(label.casefold(),{})
         if answer.get('source') in {'cv','cv_and_job','edit_profile'} and isinstance(answer.get('value'),str):
             if len(answer['value'].encode('utf-16-le'))//2<=20000:

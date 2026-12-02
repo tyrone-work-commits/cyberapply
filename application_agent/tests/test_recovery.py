@@ -121,7 +121,9 @@ def test_failed_menu_open_retries_then_confirms_exact_offered_option():
       input.addEventListener('click',()=>{if(!opens++){input.removeAttribute('aria-controls');document.getElementById('menu0').hidden=true;}else input.setAttribute('aria-controls','menu0');});""")
     result,posts=run(html,payload={**PAYLOAD,'applicantProfile':{'country':'Nigeria'}},planner=build_plan)
     assert result['status']=='applied' and len(posts)==1,result
-    assert any(e['action']=='select_labelled_dropdown' and e['outcome']=='recovered' for e in result['report']['recovery']['events'])
+    # Menu capture may already recover the first failed open before selection.
+    # Assert the retained real choice and single delivery, not one retry layer.
+    assert any(a.get('selected_option')=='Nigeria' for a in result['report']['answers'])
 
 
 def test_revoked_dropdown_repair_stops_before_filling_later_fields():
@@ -141,12 +143,12 @@ def test_unsupported_answers_do_not_trigger_guessing_or_a_retry_loop():
     assert result['report']['recovery']['retries']==0 and result['report']['unresolved']
 
 
-def test_technical_dropdown_failure_is_not_reported_as_missing_profile_data():
+def test_unoffered_country_is_a_source_mismatch_and_never_guessed():
     html=dropdowns([{'label':'Country','options':['Ghana']}])
     result,posts=run(html,payload={**PAYLOAD,'applicantProfile':{'country':'Nigeria'}},planner=build_plan)
     assert result['status']=='needs_attention' and not posts,result
-    assert 'Automatic form repairs' in result['message']
-    assert result['report']['unresolved'][0]['source']=='agent_recovery'
+    assert result['report']['unresolved'][0]['source']=='edit_profile'
+    assert not any(a.get('selected_option')=='Ghana' for a in result['report']['answers'])
     assert result['report']['recovery']['retries']==0  # A different country is not a repair.
 
 

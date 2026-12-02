@@ -32,8 +32,11 @@ class ApprovalTests(unittest.TestCase):
   profile={'ukVisaRequired':True,'ukRightToWork':False,'usaVisaRequired':False,'usaRightToWork':True,'canadaVisaRequired':True,'canadaRightToWork':None}
   fields=[field('Do you need a visa in the UK?','select',options=['Yes','No']),field('Are you authorized to work in the UK?','radio',options=['Yes','No']),field('Do you require sponsorship in USA?'),field('Do you have the right to work in the United States?'),field('Do you need a work visa for Canada?'),field('Do you have the right to work in Canada?')]
   result=plan(fields,applicantProfile=profile,confirmedAnswers=[{'question':fields[0]['label'],'value':'No'}])
-  self.assertEqual([x['value'] for x in result['answers']],['Yes','No','No','Yes','Yes'])
-  self.assertTrue(all(x['source']=='edit_profile' for x in result['answers']));self.assertEqual(len(result['unresolved']),1)
+  # An explicit approval for this exact application outranks the saved profile;
+  # the unapproved work-rights/visa questions still use separate Profile facts.
+  self.assertEqual([x['value'] for x in result['answers']],['No','No','No','Yes','Yes'])
+  self.assertEqual(result['answers'][0]['source'],'user_confirmed')
+  self.assertTrue(all(x['source']=='edit_profile' for x in result['answers'][1:]));self.assertEqual(len(result['unresolved']),1)
  def test_false_visa_does_not_imply_work_authorization(self):
   result=plan([field('Are you authorized to work in USA?')],applicantProfile={'usaVisaRequired':False})
   self.assertFalse(result['answers']);self.assertIn('Edit Profile',result['unresolved'][0]['reason'])

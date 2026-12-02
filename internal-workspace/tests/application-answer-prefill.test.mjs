@@ -13,6 +13,13 @@ const entry=(question,extra={})=>({question,field_type:'select',...extra});
 const choices=options=>({isDropdown:true,options});
 const memory=(extra={})=>({id:'answer',question:'Preferred shift?',fieldType:'select',answer:'Night',status:'answered',source:'user',options:['Day','Night'],updatedAt:'2026-11-13T12:00:00Z',jobId:'other',jobSpecific:false,reusePolicy:'exact_question',...extra});
 
+test('a text-limit pause exposes the original answer and employer limit for editing',()=>{
+ const question='Describe an improvement',value='Original answer that must be preserved.';
+ const request=app({report:{questions:[{question,field_type:'text',maxLength:10}],unresolved:[{question,field_type:'text',maxLength:10,suggested_value:value,reason:'This employer allows at most 10 characters.'}]}});
+ const html=renderToStaticMarkup(createElement(ApplicationQuestionAnswers,{application:request,employerQuestions:[],busy:false,onSave:async()=>true,onRefreshChoices:async()=>''}));
+ assert.match(html,/maxLength="10"/);assert.ok(html.includes(value));assert.ok(html.includes(value.length+'/10 characters allowed by this employer.'));assert.match(html,/Check your answer/);
+});
+
 test('long selected options render intact and omitted choices have an accurate warning',async()=>{
  const q='Preferred team?',prefix='Complete employer-provided option details. '.repeat(65),options=[prefix+'First',prefix+'Second'];
  const request=app({report:{questions:[{question:q,field_type:'select',options,optionsTruncated:true}]},confirmedAnswers:[{question:q,value:options[1]}]});

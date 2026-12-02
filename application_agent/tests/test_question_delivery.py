@@ -4,7 +4,7 @@ from application_agent.runner import deliver_questions
 
 class QuestionDeliveryTests(unittest.TestCase):
  def test_large_catalog_batches_retry_metadata_only_and_exclude_credentials(self):
-  questions=[{'question':f'Optional question {i} '+('x'*3000),'field_type':'text'} for i in range(80)]
+  questions=[{'question':f'Optional question {i} '+('x'*3000),'field_type':'text','maxLength':255} for i in range(80)]
   report={'questions':questions+[{'question':'Password','field_type':'password'}],'answers':[{'question':questions[-1]['question'],'value':'CV grounded answer','source':'cv','evidence':'Dated CV history'}]}
   calls=[]
   def call(site,token,path,data,**kwargs):
@@ -15,6 +15,7 @@ class QuestionDeliveryTests(unittest.TestCase):
   self.assertEqual(result,{'saved':80,'omitted':0,'deliveryFailed':0})
   self.assertTrue(all(path=='/api/application-agent/questions' for path,_ in calls))
   self.assertEqual(calls[-1][1]['questions'][-1]['value'],'CV grounded answer')
+  self.assertEqual(calls[-1][1]['questions'][-1]['maxLength'],255)
  def test_failed_metadata_delivery_is_bounded_and_does_not_retry_a_submission(self):
   with patch('application_agent.runner.call_site',side_effect=TimeoutError()) as call:
    result=deliver_questions('https://site.example','private',{'requestId':'one','claimId':'claim'},{'questions':[{'question':'City','field_type':'text'}]})

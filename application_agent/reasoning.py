@@ -13,6 +13,7 @@ from .answer_drafts import experience_answer, narrative_draft
 from .answer_memory import remembered_answer, automation_check, authorship_check
 from .experience_answers import experience_duration_question
 from .choice_matching import unique_option
+from .text_fields import TEXT_TYPES, prepare_text
 from html import unescape
 import re
 from urllib.parse import urlsplit
@@ -267,6 +268,12 @@ def build_plan(payload: dict, fields: list[dict], research: dict | None = None) 
                     years=source=='cv' and experience['established'] and not experience['approximate'] and
                     bool(re.search(r'years? .*(?:cyber\s*security|information security)|(?:cyber\s*security|information security).*years?', normalized)))
             if value is not None:
+                if kind in TEXT_TYPES:
+                    adjusted,problem=prepare_text(field,{'value':value,'source':source,'automatic':source=='cv_and_job'})
+                    if problem:
+                        unresolved.append({'field_id':field.get('id'),'question':question,'field_type':kind,'maxLength':field.get('maxLength'),'source':'user_input','reason':problem,'suggested_value':str(value)})
+                        continue
+                    value=adjusted
                 answers.append({"field_id": field.get("id"), "value": str(value), "source": source, "evidence": proof or str(value),"field_type":kind,"automatic":source=='cv_and_job'})
                 continue
         if field.get("required"):
