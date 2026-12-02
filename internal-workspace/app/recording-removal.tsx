@@ -1,0 +1,9 @@
+"use client";
+import {useEffect,useState} from 'react';
+export function RecordingRemoval(){
+ const [available,setAvailable]=useState(false),[confirmation,setConfirmation]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+ useEffect(()=>{void fetch('/api/recordings/remove',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<{hasRecordings?:boolean}>:null).then(v=>setAvailable(!!v?.hasRecordings)).catch(()=>{});},[]);
+ if(!available)return null;
+ async function remove(){if(busy||confirmation!=='DELETE ALL SAVED RECORDINGS')return;setBusy(true);setMessage('');try{let complete=false;for(let i=0;i<20&&!complete;i++){const r=await fetch('/api/recordings/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation}),signal:AbortSignal.timeout(30000)}),p=await r.json() as {error?:string;complete?:boolean};if(!r.ok)throw Error(p.error||'Recording cleanup could not finish.');complete=p.complete===true;}if(complete){setAvailable(false);}else setMessage('Some recordings still need cleanup. You can continue deleting them.');}catch(e){setMessage((e as Error).message);}finally{setBusy(false);}}
+ return <section className="panel account-section" aria-label="Remove existing saved recordings"><h2>Remove existing saved recordings</h2><p>New recordings are disabled. Permanently delete all older saved application videos from your account. Your CVs, profile, answers and applications stay saved. This cannot be undone.</p><label>Type DELETE ALL SAVED RECORDINGS<input value={confirmation} onChange={e=>setConfirmation(e.target.value)} autoComplete="off"/></label><button type="button" className="button quiet danger" disabled={busy||confirmation!=='DELETE ALL SAVED RECORDINGS'} onClick={()=>void remove()}>{busy?'Removing recordings…':'Permanently delete all saved recordings'}</button>{message&&<p role="status">{message}</p>}</section>;
+}
