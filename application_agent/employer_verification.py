@@ -39,7 +39,11 @@ def record_recaptcha(report,phase,state):
 
 
 def observed_recaptcha_error(frames):
-    return any(recaptcha_error(frame.locator('body').inner_text()) for frame in frames)
+    for frame in frames[:20]:
+        try:
+            if recaptcha_error(frame.locator('body').inner_text(timeout=500)):return True
+        except Exception:pass
+    return False
 
 
 def visible_recaptcha_challenge(frames):
@@ -87,7 +91,28 @@ class RecaptchaAccess:
                 failure=request.failure
                 known={'net::ERR_ABORTED','net::ERR_FAILED','net::ERR_NAME_NOT_RESOLVED','net::ERR_CONNECTION_RESET','net::ERR_CONNECTION_CLOSED','net::ERR_CONNECTION_TIMED_OUT','net::ERR_TIMED_OUT','net::ERR_INTERNET_DISCONNECTED','net::ERR_BLOCKED_BY_CLIENT','net::ERR_CERT_AUTHORITY_INVALID'}
                 self._diagnostic(request,'network_error',error=failure if failure in known else 'request_failed')
+                # Repair an approved widget's failed GET only on explicit Open.
+                # Never retain/replay a challenge POST or an employer URL.
+                host=urlsplit(request.url).hostname
+                path=urlsplit(request.url).path.rstrip('/')
+                if host in self.approved and host in self.pins and request.method=='GET' and (
+                    request.resource_type=='document' and path.endswith('/anchor') or
+                    request.resource_type=='script' and path in {'/recaptcha/api.js','/recaptcha/enterprise.js'}):
+                    self._remember(request)
         except Exception:pass
+
+    def _remember(self,request):
+        if len(self.resources)>=10:return
+        frame=request.frame
+        key=(id(frame),request.url)
+        if key in self.resources:return
+        document=None
+        if request.resource_type=='script' and urlsplit(request.url).path in {'/recaptcha/api.js','/recaptcha/enterprise.js'}:
+            try:document=frame.evaluate_handle('()=>document')
+            except Exception:pass
+        self.resources[key]={'kind':request.resource_type,'frame':frame,'document_url':frame.url,
+            'document':document,'parent':frame.parent_frame if request.resource_type=='document' else None,
+            'parent_url':frame.parent_frame.url if request.resource_type=='document' and frame.parent_frame else None}
 
     def permit(self,request):
         if not recaptcha_resource(request.url):return None
@@ -101,15 +126,7 @@ class RecaptchaAccess:
         self._diagnostic(request,'host_not_pinned' if host not in self.pins else 'approval_required' if host not in self.approved else 'request_not_supported')
         self.pending.update(self.pins)
         if request.method=='GET' and request.resource_type in {'script','document'} and len(self.resources)<10:
-            frame=request.frame
-            document=None
-            if request.resource_type=='script' and urlsplit(request.url).path in {'/recaptcha/api.js','/recaptcha/enterprise.js'}:
-                try:document=frame.evaluate_handle('()=>document')
-                except Exception:pass  # Without document identity, only an existing script can be restored.
-            self.resources[(id(frame),request.url)]={'kind':request.resource_type,'frame':frame,'document_url':frame.url,
-                'document':document,
-                'parent':frame.parent_frame if request.resource_type=='document' else None,
-                'parent_url':frame.parent_frame.url if request.resource_type=='document' and frame.parent_frame else None}
+            self._remember(request)
         return False
 
     def restore(self,page,*,allow_removed_script=True):

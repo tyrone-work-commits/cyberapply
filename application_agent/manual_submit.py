@@ -158,7 +158,10 @@ class ManualSubmit:
                     command=session.get('openCommandId')
                     if session.get('openRequested') and (not command or command!=opened_command):
                         if pending_command!=(command or 'legacy'):
-                            pending_command=command or 'legacy';open_started=time.monotonic();open_error=None
+                            pending_command=command or 'legacy';open_started=time.monotonic();open_error=None;open_preparation=None
+                            if recaptcha:
+                                # One repair per owner-approved Open; never reload the form.
+                                report['manual_submission']['verification_resource_recovery']=recaptcha.restore(page,allow_removed_script=not self.delivery and self.human_attempts==0)
                         readiness=self.recaptcha_state(page,hosts)
                         timed_out=time.monotonic()-open_started>=RECAPTCHA_OPEN_WAIT_SECONDS
                         load_state='failed' if readiness=='loading' and timed_out else readiness

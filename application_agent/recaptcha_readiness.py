@@ -22,7 +22,9 @@ def recaptcha_load_state(page,hosts):
     api_ready=False
     for frame in frames:
         try:
-            state=frame.evaluate(READINESS)
+            handle=frame.wait_for_function(READINESS,timeout=750)
+            try:state=handle.json_value()
+            finally:handle.dispose()
             required=required or bool(state.get('indicated'))
             api_ready=api_ready or state.get('ready') is True
         except Exception:
@@ -33,7 +35,8 @@ def recaptcha_load_state(page,hosts):
         try:
             if recaptcha_resource(frame.url) and urlsplit(frame.url).path.rstrip('/').endswith('/anchor'):
                 required=True
-                if frame.evaluate("()=>document.readyState==='complete'&&!!document.querySelector('.rc-anchor')") is True:widget_loaded=True
+                handle=frame.wait_for_function("()=>document.readyState==='complete'&&!!document.querySelector('.rc-anchor')",timeout=750)
+                handle.dispose();widget_loaded=True
         except Exception:pass
     if not required:return 'not_required'
     return 'ready' if api_ready and widget_loaded else 'loading'

@@ -62,6 +62,30 @@ def test_resource_access_is_explicit_pinned_and_never_allows_employer_post_to_go
     assert access.permit(req) is False
 
 
+def test_approved_anchor_failure_is_retained_only_for_explicit_same_frame_repair():
+    from unittest.mock import Mock
+    access=RecaptchaAccess(RECAPTCHA_HOSTS);access.approved=set(RECAPTCHA_HOSTS)
+    parent=Mock();parent.url='https://employer.example/apply';parent.is_detached.return_value=False
+    frame=Mock();frame.url='about:blank';frame.parent_frame=parent;frame.is_detached.return_value=False
+    url='https://www.recaptcha.net/recaptcha/enterprise/anchor?fixture-only'
+    request=SimpleNamespace(url=url,method='GET',resource_type='document',frame=frame,failure='net::ERR_ABORTED')
+    access.observe_failure(request);assert len(access.resources)==1
+    frame.goto.assert_not_called();parent.goto.assert_not_called()
+    element=Mock();element.evaluate.return_value=url;element.element_handle.return_value.content_frame.return_value=frame
+    parent.locator.return_value.all.return_value=[element]
+    page=Mock();page.frames=[parent,frame];page.main_frame=parent
+    assert access.restore(page)=={'attempted':1,'restarted':1,'unavailable':0}
+    frame.goto.assert_called_once_with(url,wait_until='domcontentloaded',timeout=5000)
+    parent.goto.assert_not_called();page.reload.assert_not_called()
+
+
+def test_failed_post_challenge_or_unapproved_get_is_never_retained_for_retry():
+    access=RecaptchaAccess(RECAPTCHA_HOSTS)
+    frame=SimpleNamespace(url='https://www.recaptcha.net/recaptcha/enterprise/anchor')
+    for approved,method,path,kind in [(False,'GET','anchor','document'),(True,'POST','reload','xhr'),(True,'GET','bframe','document')]:
+        access.approved=set(RECAPTCHA_HOSTS) if approved else set()
+        access.observe_failure(SimpleNamespace(url='https://www.recaptcha.net/recaptcha/enterprise/'+path,method=method,resource_type=kind,frame=frame,failure='net::ERR_FAILED'))
+        assert access.resources=={}
 def test_approved_bootstrap_recovery_uses_its_original_embedded_frame():
     from unittest.mock import Mock
     access=RecaptchaAccess(RECAPTCHA_HOSTS)

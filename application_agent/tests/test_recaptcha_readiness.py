@@ -55,10 +55,11 @@ def test_missing_or_error_widget_never_counts_even_when_api_load_callback_fires(
         intact(page)
 
 def test_plain_manual_form_needs_no_recaptcha_and_detached_navigation_is_not_ready():
-    plain=SimpleNamespace(frames=[SimpleNamespace(url='https://employer.example/apply',evaluate=lambda _: {'indicated':False,'ready':False})])
+    value=SimpleNamespace(json_value=lambda:{'indicated':False,'ready':False},dispose=lambda:None)
+    plain=SimpleNamespace(frames=[SimpleNamespace(url='https://employer.example/apply',wait_for_function=lambda *_,**kwargs:value)])
     assert recaptcha_load_state(plain,{'employer.example'})=='not_required'
     def disappeared(_):raise RuntimeError('Document changed')
-    plain.frames[0].evaluate=disappeared
+    plain.frames[0].wait_for_function=disappeared
     assert recaptcha_load_state(plain,{'employer.example'})=='loading'
 
 def exercise(monkeypatch,timeout=False,cancel=False):
@@ -103,3 +104,34 @@ def test_timeout_keeps_page_and_new_open_can_succeed_without_refilling(monkeypat
 def test_cancel_while_loading_never_opens_or_submits(monkeypatch):
     _,windows=exercise(monkeypatch,cancel=True)
     assert not windows
+
+
+def test_failed_approved_anchor_get_recovers_in_same_document_without_refill_or_post():
+    from playwright.sync_api import sync_playwright
+    from application_agent.employer_verification import RecaptchaAccess,RECAPTCHA_HOSTS
+    access=RecaptchaAccess(RECAPTCHA_HOSTS);access.approved=set(RECAPTCHA_HOSTS)
+    requests=[];attempts=[]
+    html=HTML.replace('ready:fn=>window.fixtureLoaded=fn','ready:fn=>fn()')
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(channel='chrome',headless=True);context=browser.new_context()
+        context.on('requestfailed',access.observe_failure)
+        def route(r):
+            requests.append((r.request.method,r.request.url.split('?')[0]))
+            if '/recaptcha/' in r.request.url:
+                attempts.append(1)
+                if len(attempts)==1:r.abort('failed')
+                else:r.fulfill(content_type='text/html',body='<div class="rc-anchor">Loaded fixture</div>')
+            else:r.fulfill(content_type='text/html',body=html)
+        context.route('**/*',route)
+        page=context.new_page();page.goto(URL,wait_until='load')
+        page.get_by_label('Email',exact=True).fill('fictional@example.test')
+        page.get_by_label('CV',exact=True).set_input_files({'name':'chosen.pdf','mimeType':'application/pdf','buffer':b'fictional chosen CV'})
+        page.get_by_label('Acknowledged').check()
+        assert recaptcha_load_state(page,HOSTS)=='loading'
+        assert len(access.resources)==1
+        outcome=access.restore(page)
+        assert outcome=={'attempted':1,'restarted':1,'unavailable':0}
+        assert recaptcha_load_state(page,HOSTS)=='ready';intact(page)
+        assert sum(url==URL for _,url in requests)==1 and all(method=='GET' for method,_ in requests)
+        assert len(attempts)==2
+        context.close();browser.close()

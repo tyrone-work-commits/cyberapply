@@ -6,7 +6,6 @@ import getpass
 import json
 import re
 import time
-import threading
 from contextlib import nullcontext
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -55,7 +54,8 @@ def parse_connection(raw, site):
     return token, service_token
 
 
-_workspace_write_lock=threading.RLock()
+from .site_write_gate import SiteWriteGate
+_workspace_write_lock=SiteWriteGate()
 _workspace_posts={'claim','result','questions','manual-submit','handoff','recording-status','location-choices/claim','location-choices/result','restart-recovery'}
 
 def call_site(site, token, path, data=None, binary=False, site_access_token=None, timeout=40):
@@ -65,7 +65,7 @@ def call_site(site, token, path, data=None, binary=False, site_access_token=None
                            **({'OAI-Sites-Authorization':'Bearer '+site_access_token} if site_access_token else {})},
                   method="POST" if data is not None else "GET")
     serial=data is not None and path.removeprefix('/api/application-agent/').split('?')[0] in _workspace_posts
-    with _workspace_write_lock if serial else nullcontext():
+    with _workspace_write_lock.hold(control=path.removeprefix('/api/application-agent/').split('?')[0] in {'manual-submit','handoff','result'}) if serial else nullcontext():
         with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
             limit = 15_000_001 if binary else 2_000_000
             raw = response.read(limit)
@@ -151,7 +151,7 @@ def run_once(site, token, submit=False, allowed_hosts=(), browser_channel='chrom
     from .recording_delivery import RecordingDelivery,flush_pending
     try:flush_pending(site,token,site_access_token)
     except Exception:pass
-    task = call_site(site, token, "/api/application-agent/claim", {"profileAnswersVersion":5,"manualSubmitVersion":4,"verificationHandoffVersion":2,"coverLetterVersion":1,"renewalPauseVersion":1,**({'parallelApplicationsVersion':1} if parallel else {})}, site_access_token=site_access_token)["task"]
+    task = call_site(site, token, "/api/application-agent/claim", {"profileAnswersVersion":5,"manualSubmitVersion":4,"verificationHandoffVersion":2,"coverLetterVersion":1,"renewalPauseVersion":1,**({'parallelApplicationsVersion':1} if parallel else {})}, site_access_token=site_access_token,**({'timeout':8} if parallel else {}))["task"]
     if not task:
         if not parallel:maybe_refresh_sources(site,token,site_access_token)
         return False
