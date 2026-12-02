@@ -46,7 +46,8 @@ export function latestRecordingAttempt(snapshot:Pick<RecordingSnapshot,'items'|'
  return snapshot.currentAttempt||snapshot.items[0]?.attempt||'';
 }
 export function recordingPollDelay(snapshot:Pick<RecordingSnapshot,'status'|'applicationStatus'>,live=false){
- return ['queued','processing'].includes(snapshot.applicationStatus)||live&&snapshot.applicationStatus==='needs_attention'||['capturing','upload_pending'].includes(snapshot.status?.state||'')?5000:15000;
+ const waiting=['queued','processing'].includes(snapshot.applicationStatus)||live&&snapshot.applicationStatus==='needs_attention'||['capturing','upload_pending'].includes(snapshot.status?.state||'');
+ return waiting?(live?2000:5000):15000;
 }
 export type LiveVideoInfo={status:string;control?:string;privateCheck?:boolean};
 export function liveVideoPhase(status:string|undefined,info:LiveVideoInfo|null|undefined,atEnd=false,history=false){
@@ -73,6 +74,10 @@ export function recordingViewMessage(snapshot:RecordingSnapshot,now=Date.now()){
  }
  if(status?.state==='interrupted')return 'Capture was interrupted. The video shows available work so far; the employer outcome is separate.';
  if(status?.state==='saved'&&current)return current.partial||status.partial?'The updated application video is saved but partial.':'Your updated application video is saved and ready to replay.';
- if(!current)return snapshot.items.length?'Showing work recorded so far. Waiting for new footage to extend this same video.':'Waiting for recorded footage. It will appear here automatically; missing footage cannot be recreated.';
+ if(!current){
+  if(snapshot.items.length)return 'Showing work recorded so far. Waiting for new footage to extend this same video.';
+  if(['applied','failed','stopped','uncertain'].includes(snapshot.applicationStatus))return 'This browser run has ended and no captured footage is available. There is no live video to rewind. Any delayed upload will appear automatically; watching never restarts or resubmits the application.';
+  return 'Waiting for the first captured footage. Checking automatically while the application is active; missing footage cannot be recreated.';
+ }
  return 'Showing work recorded so far. Checking automatically for more footage.';
 }

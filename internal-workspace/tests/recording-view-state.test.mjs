@@ -42,7 +42,21 @@ test('polling continues after saved footage so later attempts and delayed upload
  for(const applicationStatus of ['queued','processing'])assert.equal(recordingPollDelay(snapshot({applicationStatus})),5000);
  assert.equal(recordingPollDelay(snapshot({applicationStatus:'uncertain',status:{state:'upload_pending'}})),5000);
  assert.equal(recordingPollDelay(snapshot({applicationStatus:'applied'})),15000);
- assert.equal(recordingPollDelay(snapshot({applicationStatus:'needs_attention'}),true),5000,'the live player keeps checking during ordinary answer entry');
+ assert.equal(recordingPollDelay(snapshot({applicationStatus:'needs_attention'}),true),2000,'the live player checks promptly during ordinary answer entry');
+ for(const applicationStatus of ['queued','processing'])assert.equal(recordingPollDelay(snapshot({applicationStatus}),true),2000);
+ assert.equal(recordingPollDelay(snapshot({applicationStatus:'uncertain',status:{state:'upload_pending'}}),true),2000,'video-only delivery continues after the browser ends');
+ assert.equal(recordingPollDelay(snapshot({applicationStatus:'uncertain',status:null}),true),15000,'an ended run does not create a busy polling loop');
+});
+
+test('an ended run with no media does not promise an active live stream',()=>{
+ for(const applicationStatus of ['applied','failed','stopped','uncertain']){
+  const message=recordingViewMessage(snapshot({applicationStatus,items:[],status:null}));
+  assert.match(message,/browser run has ended.*no captured footage/);assert.match(message,/never restarts or resubmits/);
+  assert.doesNotMatch(message,/Waiting for recorded footage|will appear here/);
+ }
+ const delayed=snapshot({applicationStatus:'uncertain',items:[],status:{state:'upload_pending',attempt:'old'}});
+ assert.match(recordingViewMessage(delayed),/uploading/);
+ assert.match(recordingViewMessage(snapshot({applicationStatus:'processing',items:[],status:null})),/first captured footage/);
 });
 
 test('a stale upload reports a delay rather than promising that it is still finishing normally',()=>{
