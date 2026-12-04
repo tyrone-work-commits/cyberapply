@@ -189,7 +189,7 @@ def prepare_packet(root, owner, run_id, job_id, cv_path, library_path, questions
               "cv_fit": cv_fit(cv, job.get("skills", [])),
               "answers": answer_drafts(questions, library), "status": "draft_for_user_review",
               "qualification_rubric_approved": state["rubric_approved"],
-              "resume_tailoring": "Not performed. O3hunt access is pending; retain the selected original CV.",
+              "resume_tailoring": "Not performed in this packet. Use the separate tailor command for an evidence-mapped draft; retain and review the selected original CV.",
               "submission": "Not implemented; no employer data is sent."}
     output = path / ("packet-" + uuid.uuid4().hex + ".json")
     write_json(output, packet)

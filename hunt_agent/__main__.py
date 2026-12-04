@@ -18,6 +18,14 @@ def main(argv=None):
     prepare = sub.add_parser("prepare", help="Build an unsent review packet from private text/JSON exports.")
     for name in ("owner", "run", "job", "cv", "library", "questions"):
         prepare.add_argument("--" + name, required=True)
+    tailor = sub.add_parser("tailor", help="Map exact job requirements to CV evidence and create a source-preserving draft.")
+    for name in ("owner", "run", "job", "cv"):
+        tailor.add_argument("--" + name, required=True)
+    tailor.add_argument("--ledger", help="Optional private per-job owner-verified evidence ledger.")
+    tailor.add_argument("--requirements", help="Optional JSON array of exact requirement excerpts from this posting.")
+    documents = sub.add_parser("export-documents", help="Render a private draft locally; optional document packages required.")
+    for name in ("owner", "run", "version"):
+        documents.add_argument("--" + name, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "discover":
@@ -26,9 +34,17 @@ def main(argv=None):
             print(json.dumps({"run": state["id"], "status": state["status"], "candidates": len(state["jobs"]),
                               "confirmed_matches": len(state.get("shortlist", [])), "cost": state["cost"],
                               "report": str((path / "report.html").resolve())}, indent=2))
-        else:
+        elif args.command == "prepare":
             path = prepare_packet(args.root, args.owner, args.run, args.job, args.cv, args.library, args.questions)
             print("Unsent review packet: " + str(path.resolve()))
+        elif args.command == "tailor":
+            from .tailoring import tailor
+            path = tailor(args.root, args.owner, args.run, args.job, args.cv, ledger_path=args.ledger, requirements_path=args.requirements)
+            print("Private draft and evidence review: " + str(path.resolve()))
+        else:
+            from .documents import export_documents
+            path = export_documents(args.root, args.owner, args.run, args.version)
+            print("Private draft documents: " + str(path.resolve()))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:
         # No input contents or secrets printed; private originals remain untouched.
