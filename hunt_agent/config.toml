@@ -1,0 +1,22 @@
+# Worldwide, all arrangements and engagement types. This is a small source pilot,
+# not exhaustive worldwide coverage. Reuse existing approved public board IDs.
+ai_provider = "disabled"
+max_candidates = 300
+max_verify = 20
+rubric_approved = false
+rubric_approved_by = ""
+
+[[boards]]
+provider = "greenhouse"
+board = "guidepointsecurity"
+company = "GuidePoint Security"
+
+[[boards]]
+provider = "greenhouse"
+board = "chainguard"
+company = "Chainguard"
+
+[[boards]]
+provider = "greenhouse"
+board = "wizinc"
+company = "Wiz"

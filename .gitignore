@@ -9,6 +9,8 @@ __pycache__/
 *.egg-info/
 .coverage
 .tmp/
+.hunt/
+.claude/settings.local.json
 
 # Retired standalone prototype: ignored local files may contain private data.
 /backend/
