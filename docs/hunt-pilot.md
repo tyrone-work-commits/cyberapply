@@ -1,12 +1,12 @@
 # Hunt Claude Code pilot
 
-Hunt is a small Claude Code skill and Python CLI for discovering opportunities that require performing threat modeling. This pilot searches public employer boards and prepares unsent answer-review packets. The current CyberApply app, sign-in, CVs and saved records are unchanged.
+Hunt is a small Claude Code skill and Python CLI for discovering opportunities that require performing threat modeling. It searches public employer boards, prepares unsent answer-review packets, and maps per-job CV evidence into source-preserving résumé drafts. The current CyberApply app, sign-in, CVs and saved records are unchanged.
 
 ## Use in Claude Code
 
-Open this repository in Claude Code and start a new session. The project skill is at `.claude/skills/hunt/SKILL.md`; invoke `/hunt` or ask Claude to run Hunt. The skill requires working Claude Code access; the currently observed Claude browser account was Free and its Code entry showed Upgrade. No subscription, organization invitation or billing change is performed by this repository.
+Open this repository in Claude Code and start a new session. The project skill is at `.claude/skills/hunt/SKILL.md`; invoke `/hunt` or ask Claude to run Hunt. The owner has since authenticated Claude Code through the Covenda Labs Console, but its reported credit balance blocks Claude requests. The deterministic Python commands work independently. No subscription, funding, organization invitation or billing change is performed by this repository.
 
-Python 3.11 or newer is sufficient; no package installation, API key or extra dependency is needed for this CLI. From the repository root:
+Python 3.11 or newer is sufficient for discovery, answer packets and evidence mapping; no API key or extra dependency is needed for those commands. Optional document export has separate local dependencies. From the repository root:
 
 ```powershell
 python -m hunt_agent discover --owner tyrone
@@ -32,7 +32,7 @@ Draft rules require a threat-modeling duty with an action verb. Credentials/expe
 
 ## Prepare one private review packet
 
-Use an original CV text/Markdown export and explicit private JSON exports. PDFs, DOCX generation, source-data migration and O3hunt integration are not implemented. Do not copy another candidate's evidence into your CV.
+Use an original CV text/Markdown export and explicit private JSON exports. Direct PDF/DOCX CV input and automatic source-data migration are not implemented. Do not copy another candidate's evidence into your CV.
 
 ```powershell
 python -m hunt_agent prepare --owner tyrone --run RUN_ID --job JOB_ID --cv PRIVATE_CV_TEXT_PATH --library PRIVATE_LIBRARY_PATH --questions PRIVATE_QUESTIONS_PATH
@@ -40,7 +40,66 @@ python -m hunt_agent prepare --owner tyrone --run RUN_ID --job JOB_ID --cv PRIVA
 
 Questions are a JSON array of `{ "question": "actual employer wording", "options": ["exact option"] }`. The library is an array of `{ "question": "actual employer wording", "answer": "user's saved answer", "source": "user" }`. Omit `options` for a text question. Conflicting entries, missing facts and changed choices remain unanswered. `reusePolicy: "manual_only"` prevents reuse. Actual verification and consent are separate manual boundaries. Every reused answer is a draft to review, not a submission. Each prepare call saves a new versioned packet and a hash of its original CV; it never edits the original inputs.
 
-Preparation includes the existing exact-skill CV-fit heuristic, separately from required-duty qualification. It compares the selected CV against a small vocabulary of skills explicitly mentioned in the posting, showing matched and unconfirmed skills. It measures stated skill coverage, not an ATS passing probability. The pilot does not yet extract a complete requirements list or produce a tailored résumé.
+Preparation includes the adapted exact-skill CV-fit heuristic, separately from required-duty qualification. It compares the selected CV against a small vocabulary of skills explicitly mentioned in the posting, showing matched and unconfirmed skills. It measures stated skill coverage, not an ATS passing probability. Answer packets keep the selected original CV; tailoring is a separate explicit command.
+
+## Per-job evidence and résumé draft
+
+The workflow documented in [COV-103](https://linear.app/covenda/issue/COV-103/automate-o3hunt-evidence-to-resume-workflow-per-job) and [COV-107](https://linear.app/covenda/issue/COV-107/kimi-recover-evidence-backed-accomplishments-for-resume-gaps) is implemented as a conservative first increment, without claiming access to O3hunt's private Claude project or evidence corpus.
+
+```powershell
+python -m hunt_agent tailor --owner tyrone --run RUN_ID --job JOB_ID --cv PRIVATE_CV_TEXT_PATH
+```
+
+Choose a verified posting categorized as a required threat-modeling duty. The command creates a new `tailoring-...` directory within that private run, with:
+
+- `original-cv.md` and `posting.txt`: preserved source text, with hashes and posting verification time in `review.json`.
+- `evidence-map.json` and `review.md`: exact requirement excerpts, original CV bullet line numbers and nearby role context, lexical candidate matches, gaps, and experience questions requiring confirmation. Matching terms do not establish that a requirement is met.
+- `resume-draft.md`: the original wording with relevant bullets moved earlier only within their existing contiguous group. No new accomplishments, employers, dates, metrics or credentials are added. Wrapped groups are left intact.
+
+Requirement extraction is heuristic, not a claim of complete coverage. Review the original posting and use `--requirements PRIVATE_JSON_PATH` for a JSON array of exact posting excerpts when needed. Source text that is not represented as CV bullets may remain an explicit gap. The employer's stated work is quoted rather than inferring private company problems. Numeric experience requirements are never answered from guessed date arithmetic. Earlier draft versions and source files remain unchanged.
+
+An optional `--ledger PRIVATE_LEDGER_JSON_PATH` accepts owner-reviewed per-job evidence using this format (illustrative placeholders, not applicant facts):
+
+```json
+{
+  "owner": "YOUR_LOCAL_OWNER_ID",
+  "job_id": "EXACT_JOB_ID",
+  "admissibility_confirmed": true,
+  "policy_note": "Owner-reviewed source and cutoff rules for this job",
+  "claims": [{
+    "id": "UNIQUE_CLAIM_ID",
+    "quote": "Exact source excerpt",
+    "verified": true,
+    "approved_for_job": true,
+    "confidentiality": "approved_for_this_job",
+    "employer_role_dates": "Exact source context",
+    "source": {"path": "PRIVATE_TEXT_SOURCE_PATH", "sha256": "SHA256_OF_UTF8_TEXT"}
+  }]
+}
+```
+
+Hashes use SHA-256 of text read as UTF-8 with normalized line endings, matching `hunt_agent.rules.fingerprint`. Relative source paths resolve beside the ledger. Unknown admissibility/cutoff rules, unsourced/confidential claims, duplicate IDs and source/hash mismatches exclude claims. Accepted evidence is shown for review, never inserted into the CV automatically. A private ledger snapshot and hash preserve the policy/evidence trail. Recalled achievements without sources remain unverified. This is not a replacement for the missing O3hunt claims corpus or its Commvault-specific rules; no persistent normalized candidate profile is created.
+
+Optional local document export:
+
+```powershell
+python -m hunt_agent export-documents --owner tyrone --run RUN_ID --version tailoring_VERSION_ID
+```
+
+Use the exact `tailoring-...` directory name printed by `tailor`. This command requires `python-docx`, `reportlab` and `pypdf` in the selected Python environment; it is not an extra requirement for core discovery. It preserves the mapped draft's hash, creates versioned DOCX and PDF drafts and records local PDF page count in `export.json`. The two documents are separate local renders; Google Docs pagination may differ. Visually inspect all pages and verify the actual Google Docs page count before accepting a real résumé. Google Docs upload/count verification is not implemented, and exporting does not mark a document accepted. Only fictional local exports have been checked so far; no real applicant résumé has been tailored in this increment.
+
+## What CyberApply contributes
+
+| Existing component | Use in Hunt |
+| --- | --- |
+| `internal-workspace/lib/job-discovery.ts` | Public Greenhouse/Lever GET patterns adapted into Python source readers. |
+| `internal-workspace/lib/job-catalog.ts` | Initial real employer board identifiers. |
+| `internal-workspace/lib/job-browse.ts` and `cyber-domain.ts` | Adapted exact-skill coverage idea; Hunt shows its limited vocabulary and unconfirmed skills. |
+| `application_agent/answer_memory.py` and profile-answer policy | Saved user-answer matching and current-choice validation principles adapted into review packets. |
+| Existing CVs and Answers library content | Reusable through owner-chosen private text/JSON exports; not connected or copied automatically. |
+| Existing sign-in, UI, browser runner, videos and notifications | Not used by Hunt. The deployed app and existing applications remain separate. |
+
+Hunt shares this repository and its existing Linear project/history. It does not call the CyberApply hosted app as a backend or migrate its live data. Moving useful logic avoids rebuilding everything, while leaving an eventual data handoff and app retirement as explicit separate decisions.
 
 ## Team access and privacy
 
@@ -50,6 +109,6 @@ The same skill/code may be used by approved team members through existing reposi
 
 No model API is called. The CLI rejects enabling a provider, reports zero external model calls/cost and ignores API keys in the environment. Claude Code conversation usage and any infrastructure charges remain separate. Future APIs require reviewed pricing, hard pre-call worst-case reservations, resume-safe accounting and approved per-run/daily caps; those APIs are not scaffolded as working integrations here.
 
-O3hunt is documented in [COV-103](https://linear.app/covenda/issue/COV-103/automate-o3hunt-evidence-to-resume-workflow-per-job), but the owner-shared project/instructions and reviewed evidence corpus are still pending. There is no browser form filling, final submission, Gmail, scheduled discovery or automatic messaging in this pilot. Do not retire the existing app until an accepted replacement and data handoff are verified.
+O3hunt workflow instructions are available in Linear and inform the per-job increment above. Its private Claude project link, reviewed evidence corpus, specific source/cutoff policy and end-to-end Cotiviti acceptance run remain pending. There is no browser form filling, final submission, Gmail, scheduled discovery or automatic messaging in this pilot. Do not retire the existing app until an accepted replacement and data handoff are verified.
 
-Run offline checks with `python -m unittest discover -s hunt_agent/tests -v`. Tests use fictional samples and temporary folders only. A public discovery smoke test can verify source reads separately; it is not proof of Claude execution, team access, O3hunt tailoring or employer submission.
+Run offline checks with `python -m unittest discover -s hunt_agent/tests -v`. Tests use fictional samples and temporary folders only; document export checks skip when the optional packages are absent. A public discovery smoke test can verify source reads separately; it is not proof of Claude execution, team access, access to the O3hunt private corpus or employer submission.
